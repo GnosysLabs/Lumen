@@ -11,7 +11,7 @@ from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import Brain
 from ..clock import ActionTiming
-from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
+from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line, quote
 from ..safety.gate import SafetyGate
 
 
@@ -233,9 +233,33 @@ def recoverable(error, mode):
     return RECOVERY_HINTS.get(error.split(":")[0].strip())
 
 
+BROWSERS = frozenset({
+    "Safari", "Safari Technology Preview", "Google Chrome", "Brave Browser",
+    "Firefox", "Microsoft Edge", "Arc", "Chromium", "Opera", "Vivaldi", "Zen",
+})
+
+
+def address_text(cmd, session):
+    """Only a recent, acknowledged location shortcut can start address entry."""
+    if cmd.verb != "type" or session.mode != "drive" or session.local or not session.acted:
+        return None
+    at, verb, raw = session.acted[-1]
+    if verb != "press" or session.clock.now() - at > 5 or session.state.get("frontmost_app") not in BROWSERS:
+        return None
+    if session.held or session.state.get("held"):
+        return None
+    shortcut = parse_line(raw)
+    if not isinstance(shortcut, Command) or shortcut.args.get("keys") != ["cmd", "l"]:
+        return None
+    text = cmd.args["text"].removesuffix("\n")
+    return text if text.strip() and text.isprintable() else None
+
+
 class SessionBrain(Brain):
     _recoveries = 0
     _focus_change = None
+    _last_search = None
+    _auto_return = None
 
     def frontmost_app(self):
         """The client's last report (client.state); None in Private mode when
@@ -267,8 +291,34 @@ class SessionBrain(Brain):
                     if assessment:
                         assessment.cancel()
                     return
+        # A Unicode newline typed into an address bar is not a Return key.
+        # Split only this case. Both new commands go through their own checks,
+        # and no Return is issued if text entry fails or the app loses focus.
+        address = address_text(cmd, s)
+        browser = self.frontmost_app() if address else None
+        submit = address is not None and address != cmd.args["text"]
+        if submit:
+            if assessment:
+                assessment.cancel()
+            assessment = None
+            cmd = parse_line("type " + quote(address))
+            timing.command = cmd.raw
+        if self._auto_return is not None and cmd.verb in MUTATING:
+            same_batch = timing.turn == self._auto_return
+            self._auto_return = None
+            if same_batch and cmd.verb == "press" and cmd.args["keys"] == ["return"]:
+                if assessment:
+                    assessment.cancel()
+                return
         if not s.local:
             self.executor.held.keys = list(s.state.get("held", []))
+        if address is not None and self._last_search == (self.frontmost_app(), address.casefold()):
+            if assessment:
+                assessment.cancel()
+            self._done_summary = None
+            self.killswitch.trigger("the same address or search was already entered. Check the browser result")
+            self.interrupt("repeated search")
+            return
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
         await s.emit("computer.safety.started", cmd_id=s.cmd_id)
@@ -303,6 +353,23 @@ class SessionBrain(Brain):
                 self.killswitch.trigger(reason)
         elif cmd.verb in MUTATING:
             self._recoveries = 0
+            if address is not None:
+                self._last_search = (browser, address.casefold())
+                if submit:
+                    if self.interrupted.is_set() or self.killswitch.stopped or timing.dispatched_t is None:
+                        return
+                    if browser != self.frontmost_app() or s.held or s.state.get("held"):
+                        self.killswitch.trigger("focus changed before Return")
+                        self.interrupt("focus changed")
+                        return
+                    now = s.clock.now()
+                    latest = s.ring.newest() or frame
+                    key = parse_line("press return")
+                    mark = ActionTiming(timing.turn, timing.index + 1, key.raw, latest.t, now, now, now, now)
+                    await self._dispatch(key, mark, latest)
+                    self._auto_return = timing.turn
+            elif cmd.verb != "press":
+                self._last_search = None
             if s.mode == "drive" and not s.local:
                 if cmd.verb == "open":
                     self._focus_change = (s.clock.now(), 0.7)

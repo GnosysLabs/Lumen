@@ -41,7 +41,7 @@ Tools:
     click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
     type "text"        press enter         press {"ctrl" if sys.platform == "win32" else "cmd"}+a       wait 300
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Freefall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
-  To fill a field: click @"the field", then type "text", then press enter if it should submit.
+  To fill a field: click @"the field", then type "text". To submit, use a separate press return line. Never include a newline in the search text.
 - find(target): check whether an element exists and where; returns a ref like t1.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
 - say(text): show a short message on screen (for things the user must read).
@@ -526,14 +526,19 @@ class LiveAgent:
         if not lines:
             return {"ok": False, "error": "no lines"}
         done: list[str] = []
+        auto_return = False
         async with self.act_lock:
             for line in lines[:12]:
                 resolved, err = await self._resolve_line(line.strip())
                 if err:
                     return {"ok": False, "done": done, "error": err}
+                if auto_return and resolved.lower() in ("press enter", "press return"):
+                    auto_return = False
+                    continue
                 out = await self.s.live_act([resolved])
                 status = out[-1] if out else "no result"
-                done.append(status)
+                auto_return = len(out) > 1 and status.startswith("press return (ok")
+                done.extend(out or [status])
                 self.last_act_t = self.s.clock.now()
                 if act_failed(status):
                     return {"ok": False, "done": done, "error": status}

@@ -615,3 +615,38 @@ def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
 
     asyncio.run(run())
     assert sent == []
+
+
+def test_address_bar_newline_types_and_submits_once_without_asking():
+    async def run():
+        async with client("drive", drive_consent=True, platform="macos") as (ws, s):
+            s.state["frontmost_app"] = "Safari"
+            b = s.brain(model=FakeProvider())
+            b.gate.decider = FakeDecider({"risk": 0})
+            batch = asyncio.create_task(b.raw(["press cmd+l", 'type "chili recipe\\n"', "press enter"]))
+            for expected in ["press cmd+l", 'type "chili recipe"', "press return"]:
+                event = await until(ws, "computer.commands")
+                cmd = event["cmds"][0]
+                assert cmd["line"] == expected
+                await ack(ws, cmd)
+            await asyncio.wait_for(batch, 1)
+            assert len(s.acted) == 3
+
+    asyncio.run(run())
+
+
+def test_address_entry_does_not_split_multiline_or_other_app_input():
+    from freefall.server.dispatch import address_text
+
+    s = Session(Config(provider="fake", decider="local"), ws=object())
+    s.mode = "drive"
+    s.acted.append((s.clock.now(), "press", "press cmd+l"))
+    query = parse_line('type "chili recipe\\n"')
+    s.state["frontmost_app"] = "Terminal"
+    assert address_text(query, s) is None
+    s.state["frontmost_app"] = "Safari"
+    assert address_text(query, s) == "chili recipe"
+    assert address_text(parse_line('type "one\\ntwo\\n"'), s) is None
+    s.state["held"] = ["cmd"]
+    assert address_text(query, s) is None
+    asyncio.run(s.close())
