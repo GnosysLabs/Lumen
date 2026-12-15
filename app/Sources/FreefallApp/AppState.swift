@@ -1215,6 +1215,7 @@ final class AppState: ObservableObject {
         var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
         if !out.ok {
             switch out.error {
+            case "accessibility_required": s.text = "Allow Freefall in System Settings → Privacy & Security → Accessibility."
             case "stale_target": s.text = "Target changed. Skipped for safety."
             case "no_target_app": s.text = "Couldn’t find the target app."
             case "no_frame_mapping": s.text = "Waiting for a screen image."

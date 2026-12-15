@@ -812,6 +812,8 @@ class Session:
     # ------------------------------------------------------- instant commands
     INSTANT_ERRORS = {
         "open_not_found": "no app or folder by that name",
+        "browser_open_failed": "macOS could not open the default browser",
+        "accessibility_required": "allow Freefall in System Settings → Privacy & Security → Accessibility",
         "off_target_app": "this session only acts in its target app",
         "stale_target": "the screen changed; try again",
         "mode_unavailable": "that mode is not available",

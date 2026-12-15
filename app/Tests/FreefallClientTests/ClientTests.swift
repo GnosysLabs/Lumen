@@ -9,6 +9,24 @@ import Testing
 
 /// Everything here is offline: no screen capture, no microphone, no posted events.
 @Suite struct ClientTests {
+    @Test func explicitGoogleSearchOpensOnlyAnEncodedResultsPageInDrive() {
+        let query = "a recipe for chili & C++ #1"
+        let cmd = Command.open(target: "Google Search: " + query)
+        var opened = [URL]()
+        let backend = Executor(mode: .drive, poster: RecordingPoster())
+        backend.openResults = { opened.append($0); return true }
+        #expect(backend.execute(cmd, mapping: nil).ok)
+        #expect(opened.first?.absoluteString == "https://www.google.com/search?q=a%20recipe%20for%20chili%20%26%20C%2B%2B%20%231")
+        for mode in [InputMode.guide, .dryRun, .background] {
+            backend.mode = mode
+            #expect(!backend.execute(cmd, mapping: nil).ok)
+        }
+        backend.mode = .drive
+        backend.targetApp = "Safari"
+        #expect(!backend.execute(cmd, mapping: nil).ok)
+        #expect(opened.count == 1)
+    }
+
     @Test func inputTapDropsLateCallbacksAcrossRestarts() {
         // NSMapTable's Objective-C lookup can autorelease the returned owner.
         let second = autoreleasepool {

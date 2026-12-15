@@ -267,6 +267,7 @@ class LiveAgent:
                 "and pressing Return. Give instructions only if the user asked how. "
                 'Use open "App Name" to open or focus an app. For navigation use the browser address bar. '
                 "Wait for the new page and check the result before claiming success. "
+                "For explicit Google searches, delegate the user's exact request to the planner immediately. "
                 "Delegate multi-step tasks once with the full user request. Do not act in parallel with the planner. "
                 "If a tool fails, report the specific blocker. Never retry a denied action. "
                 "Never type passwords, verification codes or payment details for the user. "

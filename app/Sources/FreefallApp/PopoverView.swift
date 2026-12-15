@@ -23,9 +23,6 @@ struct PopoverView: View {
                 VStack(alignment: .leading, spacing: 15) {
                     askField
                     notices
-                    if let t = state.current { now(t) }
-                    if let a = state.answer { answerCard(a) }
-                    mode
                     VStack(alignment: .leading, spacing: 9) {
                         if AppState.whisperInstalled && state.speechInput != .server {
                             Picker("Voice input", selection: Binding(get: { state.speechInput }, set: state.setSpeechInput)) {
@@ -37,6 +34,9 @@ struct PopoverView: View {
                         }
                         if state.voiceLocal { whisperRow } else { liveToggle }
                     }
+                    if let t = state.current { now(t) }
+                    if let a = state.answer { answerCard(a) }
+                    mode
                     if state.current == nil { recent }
                 }
                 .padding(.horizontal, 19).padding(.vertical, 16)
@@ -94,7 +94,9 @@ struct PopoverView: View {
                 return ("\(state.provider) needs an API key", P.hold)
             }
             let s = state.menuBarActivity.displayLabel
-            return s == .idle ? ("Ready", P.landed) : (s.word, s.dot)
+            if state.live { return (state.liveDetail ?? "Live", P.landed) }
+            if state.handsFree { return ("Hands-free on", P.landed) }
+            return s == .idle && !state.listening ? ("Mic off", OB.ink2) : (s.word, s.dot)
         }
     }
 
@@ -293,9 +295,8 @@ struct PopoverView: View {
                         .buttonStyle(.plain).accessibilityLabel("Dismiss Live error")
                 }
             } else {
-                Toggle("", isOn: Binding(get: { state.live }, set: { state.setLive($0) }))
-                    .toggleStyle(.switch).controlSize(.small).labelsHidden().disabled(state.listening)
-                    .accessibilityLabel("Live voice")
+                Button(state.live ? "Stop Live" : "Start Live") { state.setLive(!state.live) }
+                    .buttonStyle(PrimaryButton()).disabled(state.listening)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 11)

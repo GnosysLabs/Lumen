@@ -6,10 +6,10 @@ import uuid
 from io import BytesIO
 
 from PIL import Image
-from .. import draw
+from .. import draw, instant
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import Brain
+from ..brain.loop import Brain, RunResult
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line, quote
 from ..safety.gate import SafetyGate
@@ -151,9 +151,12 @@ class WireSink(Executor):
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
         self.clipboard_said = False
+        self.search_command = None
 
     async def execute(self, cmd, frame):
         s = self.s
+        if cmd.verb == "open" and cmd.args["text"].startswith("Google Search: ") and cmd is not self.search_command:
+            return ExecResult(cmd, error="search_not_requested")
         if self.scripted and not s.scripted_ok(s.mode):
             return ExecResult(cmd, error="dry_run_only")
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
@@ -414,6 +417,47 @@ class SessionBrain(Brain):
                 self.hints.pop()
         await self.report_updates()
         return result
+
+    async def _run(self, task):
+        s = self.executor.s
+        query = None
+        if (s.mode == "drive" and not s.local and not s.target_app and "google.search" in s.capabilities
+                and not self.executor.scripted and not s.held):
+            # Only user text can supply the search terms, including a final
+            # spoken request that Live delegated. Never use screen or tool text.
+            if s.current in s.user_tasks:
+                query = instant.google_query(task)
+            elif s.live and instant.google_query(task):
+                query = instant.google_query(s.live.user_text)
+        if query:
+            frame = s.ring.newest() or await s.ring.wait_first()
+            if frame is None:
+                return RunResult("error", error="No screen available for this search.")
+            self.task = task
+            cmd = parse_line("open " + quote("Google Search: " + query))
+            now = s.clock.now()
+            mark = ActionTiming(0, 1, cmd.raw, frame.t, now, now, now, now)
+            self.executor.search_command = cmd
+            try:
+                await self._dispatch(cmd, mark, frame)
+            finally:
+                self.executor.search_command = None
+            if self.killswitch.stopped or self.interrupted.is_set() or mark.extra.get("error"):
+                return RunResult("stopped", summary=self.killswitch.reason or "Search interrupted.")
+            # Workspace acceptance is not proof of page load. Never use the
+            # frame from before navigation or replay the same search as keys.
+            self._opened = None
+            since = self._last_dispatch_t
+            if since is None or not await s.ring.wait_change_after(since, 4):
+                return RunResult("unverified", error="The browser did not show a new screen after opening Google.")
+            await s.ring.wait_for(lambda f: f.t > since + 0.65, 1.2)
+            self.hints.append(
+                "Google search was already opened in the default browser. Read the results on screen. "
+                "If loading, wait briefly. Do not open another tab or repeat the search. "
+                "Find the requested information and give the user a useful answer including its source. "
+                "If blocked, explain what is visible."
+            )
+        return await super()._run(task)
 
     async def run(self, task):
         if not self.cfg.dry_run and not self.cfg.guide and hasattr(self.provider, "for_task"):

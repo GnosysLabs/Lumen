@@ -207,6 +207,9 @@ public final class Executor {
             return ExecOutcome(ok: true, via: cmd.isMutating || cursor != nil ? "dry-run" : "noop", postedAt: clock.now(),
                                planned: planned, cursor: cursor)
         case .drive:
+            if poster is CGEventPoster, cmd.isMutating, !planned.isEmpty, !CGEventPoster.canPost {
+                return ExecOutcome(ok: false, error: "accessibility_required", via: "none")
+            }
             // A release without a point (`release_mouse`) always goes through.
             if targetApp != nil, restrictClicksToTarget, planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
                 // HID events land on the frontmost window under the point:
@@ -508,6 +511,21 @@ public final class Executor {
         return Bundle(url: url)?.bundleIdentifier?.lowercased() == t
     }
 
+    // This action can navigate only to the Google results page. Treat
+    // everything in the request as one query, never a URL or another option.
+    static func googleResults(_ text: String) -> URL? {
+        guard !text.isEmpty, text.count <= 160 else { return nil }
+        var destination = URLComponents()
+        destination.scheme = "https"
+        destination.host = "www.google.com"
+        destination.path = "/search"
+        destination.queryItems = [URLQueryItem(name: "q", value: text)]
+        destination.percentEncodedQuery = destination.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return destination.url
+    }
+
+    var openResults: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+
     /// `open "name"`: no input events. Dry-run resolves and reports only.
     /// Background opens without bringing anything forward; drive brings it
     /// forward. A session with a target app opens only that app. What the
@@ -516,6 +534,16 @@ public final class Executor {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
         // execute() refuses this first in Guide; kept here too so no path opens an app.
         if mode == .guide { return fail(Self.guideRefusal) }
+        let search = "Google Search: "
+        if name.hasPrefix(search) {
+            guard mode == .drive, targetApp == nil, held.isEmpty,
+                  let url = Self.googleResults(String(name.dropFirst(search.count))) else {
+                return fail("mode_unavailable")
+            }
+            let t = clock.now()
+            guard openResults(url) else { return fail("browser_open_failed") }
+            return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": "search"])
+        }
         guard let target = resolveOpen(name) else { return fail("open_not_found") }
         let kind: String
         switch target {

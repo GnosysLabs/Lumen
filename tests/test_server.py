@@ -650,3 +650,31 @@ def test_address_entry_does_not_split_multiline_or_other_app_input():
     s.state["held"] = ["cmd"]
     assert address_text(query, s) is None
     asyncio.run(s.close())
+
+
+def test_explicit_google_request_opens_results_before_planning_and_waits_for_new_frame():
+    async def run():
+        async with client("drive", drive_consent=True, capabilities=["google.search"]) as (ws, s):
+            task = s.tasks.add("Go to Google and find me a recipe for chili.", activate=True)
+            s.current = task.id
+            s.user_tasks.add(task.id)
+            planner = FakeProvider(script='done "saw the result"\n')
+            b = s.brain(model=planner)
+            b.gate.decider = FakeDecider({"risk": 0})
+            b.decider = FakeDecider({"step_done": 1})
+            running = asyncio.create_task(b.run(task.title))
+            cmd = (await until(ws, "computer.commands"))["cmds"][0]
+            assert cmd["line"] == 'open "Google Search: a recipe for chili"'
+            await ack(ws, cmd)
+            assert not planner.calls
+            await asyncio.sleep(0.7)
+            await ws.send(frame(seq=18, color="green"))
+            response = (await until(ws, "computer.commands"))["cmds"][0]
+            assert response["line"].startswith("done ")
+            await ack(ws, response)
+            result = await asyncio.wait_for(running, 3)
+            assert result.status == "done"
+            assert len(planner.calls) == 1
+            assert [item[1] for item in s.acted] == ["open"]
+
+    asyncio.run(run())
