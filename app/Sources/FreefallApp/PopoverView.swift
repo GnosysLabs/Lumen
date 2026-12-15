@@ -26,7 +26,17 @@ struct PopoverView: View {
                     if let t = state.current { now(t) }
                     if let a = state.answer { answerCard(a) }
                     mode
-                    if state.voiceLocal { whisperRow } else { liveToggle }
+                    VStack(alignment: .leading, spacing: 9) {
+                        if AppState.whisperInstalled && state.speechInput != .server {
+                            Picker("Voice input", selection: Binding(get: { state.speechInput }, set: state.setSpeechInput)) {
+                                Text("Local Whisper").tag(AppState.SpeechInput.whisper)
+                                Text("\(state.liveName) Live").tag(AppState.SpeechInput.automatic)
+                            }
+                            .pickerStyle(.segmented).labelsHidden()
+                            .disabled(state.live || state.listening || state.current != nil)
+                        }
+                        if state.voiceLocal { whisperRow } else { liveToggle }
+                    }
                     if state.current == nil { recent }
                 }
                 .padding(.horizontal, 19).padding(.vertical, 16)
@@ -263,13 +273,13 @@ struct PopoverView: View {
         let needsKey = state.liveNeedsKey
         let localOnly = state.voiceStaysLocal || state.voiceLocal
         let details = state.liveError ?? state.liveDetail ?? (localOnly ? "Off while voice stays on this Mac" :
-            needsKey ? "Requires a separate \(state.liveName) API key" : "Share screen and mic with \(state.liveName) continuously")
+            needsKey ? "Requires a separate \(state.liveName) API key" : "Turn on to share your screen and mic hands-free. Esc twice stops.")
         return HStack(spacing: 10) {
             Image(systemName: "waveform").font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(OB.accentText).frame(width: 32, height: 32)
                 .background(P.canopySoft, in: RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 3) {
-                Text("Live voice").font(T.headline).foregroundStyle(OB.ink)
+                Text(state.liveName == "OpenAI" ? "OpenAI Realtime" : "Gemini Live").font(T.headline).foregroundStyle(OB.ink)
                 Text(details).font(T.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 2)

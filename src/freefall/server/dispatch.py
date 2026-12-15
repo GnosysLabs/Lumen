@@ -293,7 +293,14 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                self.killswitch.trigger("command failed or denied")
+                if timing.extra.get("not_confirmed"):
+                    reason = f"{cmd.verb} was not approved before the confirmation closed"
+                elif error:
+                    why = self.executor.s.INSTANT_ERRORS.get(error.split(":")[0], "the app couldn't perform the action")
+                    reason = f"{cmd.verb} failed — {why}"
+                else:
+                    reason = f"{cmd.verb} was blocked by the safety check"
+                self.killswitch.trigger(reason)
         elif cmd.verb in MUTATING:
             self._recoveries = 0
             if s.mode == "drive" and not s.local:

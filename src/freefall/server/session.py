@@ -912,11 +912,19 @@ class Session:
         try:
             backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
             grounder = None
-            if cfg.grounder:
+            locator = cfg.grounder
+            if (vendor == "openai" and split_spec(locator)[0] == "gemini-computer-use"
+                    and not cfg.api_key("gemini") and split_spec(cfg.provider)[0] == "openrouter"
+                    and cfg.api_key("openrouter")):
+                # The app shares screen images with the selected planner. Use
+                # that planner for missing AX targets instead of an unkeyed model.
+                locator = cfg.provider
+                log("Live uses the selected OpenRouter planner for visual targets")
+            if locator:
                 try:
-                    grounder = ProviderGrounder(cfg.grounder, cfg)
-                except Exception:
-                    grounder = None
+                    grounder = ProviderGrounder(locator, cfg)
+                except Exception as exc:
+                    log(f"Live visual targeting unavailable ({type(exc).__name__})")
             ax = self.ax_query if "ax.query" in self.capabilities else None
             decider = get_decider(cfg.decider, cfg)
             elements = self.elements if self.target_app and not self.local else None

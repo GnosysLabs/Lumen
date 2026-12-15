@@ -393,7 +393,7 @@ final class AppState: ObservableObject {
         model = d.string(forKey: "model") ?? "gpt-6-luna"
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
-        let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
+        let storedCountdown = d.object(forKey: "countdown") as? Int ?? 10
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
@@ -775,6 +775,14 @@ final class AppState: ObservableObject {
             guard self.live else { s.stopLive(); return }
             self.liveDetail = "Listening with " + self.liveName
             self.startLiveMicrophone()
+        }
+        s.events.liveTranscript = { [weak self, weak s] transcript in
+            guard let self, let s, self.session === s, transcript.final == true, transcript.role == "agent" else { return }
+            self.showAnswer(transcript.text)
+            if self.liveName == "OpenAI" && self.voiceOn { s.speaker?.speak(transcript.text) }
+        }
+        s.events.liveActivity = { [weak s] activity in
+            if activity.who == "user" && activity.active { s?.stopSpeaking() }
         }
         s.events.say = { [weak self] text in
             self?.demoSaid = text
