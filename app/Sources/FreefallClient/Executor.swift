@@ -49,7 +49,7 @@ public struct ExecOutcome: Sendable {
 /// * dry-run: plans OS events, posts nothing.
 /// * background: AX first (press, focus, insert text, confirm), else
 ///   `CGEventPostToPid` to the target app; the real pointer never moves.
-/// * drive: real `CGEventPost` to the HID stream (moves the pointer).
+/// * drive: foreground input, with focused-field insertion and read-back.
 ///
 /// Tracks held keys and buttons and releases them on stop, NACK or crash.
 /// Every posted event carries `Freefall.eventTag`.
@@ -131,6 +131,21 @@ public final class Executor {
 
     /// The frontmost app's pid: where drive-mode key events land.
     public var frontmostPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
+    // Drive binds a sequence to the app it actually opened or clicked. Keep
+    // the field identity locally through submission, never its contents.
+    var drivePID: pid_t?
+    var typedField: AXNode?
+    var focusedNode: (pid_t) -> AXNode? = { pid in
+        let app = AXNode.application(pid: pid)
+        AXUIElementSetMessagingTimeout(app.element, 0.15)
+        return app.focused
+    }
+
+    func resetDriveFocus() {
+        drivePID = nil
+        typedField = nil
+    }
+
     /// How long drive mode waits for the target to come forward after a click.
     public var frontmostWait: Double = 0.5
     /// How long `axType` polls `AXValue` after an AX write returns success, so
@@ -224,16 +239,100 @@ public final class Executor {
                     return out
                 }
             }
+            var destination = PostTarget.system
+            if planned.contains(where: { $0.kind == .keyDown || $0.kind == .unicode }) {
+                guard let pid = frontmostPID(), pid != ownPID,
+                      drivePID == nil || drivePID == pid else { return focusError() }
+                if let name = targetApp, restrictClicksToTarget, Apps.find(name)?.processIdentifier != pid {
+                    return focusError()
+                }
+                drivePID = pid
+                if case .type(let text) = cmd {
+                    return driveType(text, pid: pid, planned: planned)
+                }
+                if case .press(let keys) = cmd, keys.contains("return"), let field = typedField {
+                    guard isFocused(field, pid: pid) else { return focusError() }
+                    if keys == ["return"], held.isEmpty { destination = .process(pid) }
+                }
+                typedField = nil
+            }
+            let clicked = planned.contains { $0.kind == .mouseDown }
+            let owner = clicked ? cursor.flatMap { Apps.pidAt($0, excluding: [ownPID]) } : nil
             let t = clock.now()
             do {
-                try postAll(planned, to: .system)
+                try postAll(planned, to: destination)
             } catch {
                 return ExecOutcome(ok: false, error: "\(error)", via: "hid-events", planned: planned, cursor: cursor)
             }
-            return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "hid-events", postedAt: t, planned: planned, cursor: cursor)
+            if clicked {
+                resetDriveFocus()
+                drivePID = owner
+            } else if case .press(let keys) = cmd, keys.contains("tab") && keys.contains("cmd") {
+                resetDriveFocus()
+            }
+            let via = destination == .system ? "hid-events" : "pid-events"
+            return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : via, postedAt: t, planned: planned, cursor: cursor)
         case .background:
             return background(cmd, planned: planned, planHeld: planHeld, cursor: cursor)
         }
+    }
+
+    func focusError() -> ExecOutcome {
+        ExecOutcome(ok: false, error: "focus_changed", via: "none")
+    }
+
+    func isFocused(_ field: AXNode, pid: pid_t) -> Bool {
+        guard let current = focusedNode(pid), CFEqual(current.element, field.element) else { return false }
+        return frontmostPID() == pid
+    }
+
+    /// Use the selection, never replace the whole document. Some applications
+    /// expose text but accept only keystrokes. Fall back only on a definite
+    /// refusal, never after a write that might still be settling.
+    func driveType(_ text: String, pid: pid_t, planned: [OSEvent]) -> ExecOutcome {
+        let deadline = Date().addingTimeInterval(frontmostWait)
+        var field: AXNode?
+        repeat {
+            guard frontmostPID() == pid else { return focusError() }
+            if let node = focusedNode(pid), node.pid == pid, node.enabled,
+               node.isText || node.isSettable(kAXSelectedTextAttribute) {
+                field = node
+                break
+            }
+            if Date() >= deadline { break }
+            usleep(20_000)
+        } while true
+        guard let field else { return ExecOutcome(ok: false, error: "no_text_focus", via: "none") }
+        guard !field.isSecure else { return ExecOutcome(ok: false, error: "secure_field", via: "none") }
+        let empty = (field.attr(kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue == 0
+        guard let before = field.value ?? (empty ? "" : nil) else {
+            return ExecOutcome(ok: false, error: "unreadable_field", via: "none")
+        }
+        let selected = field.string(kAXSelectedTextAttribute)
+        let canInsert = field.isSettable(kAXSelectedTextAttribute)
+        guard isFocused(field, pid: pid) else { return focusError() }
+
+        let t = clock.now()
+        var via = "ax-insert"
+        let write = canInsert ? AXUIElementSetAttributeValue(field.element, kAXSelectedTextAttribute as CFString, text as CFString)
+                            : AXError.attributeUnsupported
+        if write != .success && write != .cannotComplete {
+            guard isFocused(field, pid: pid), field.value == before else { return focusError() }
+            via = "pid-events"
+            do {
+                try postAll(planned, to: .process(pid))
+            } catch {
+                return ExecOutcome(ok: false, error: "text_unverified", via: via, postedAt: t)
+            }
+        }
+        let replacedSame = selected == text && field.value == before && field.string(kAXSelectedTextAttribute) == ""
+        let confirmed = replacedSame || waitForAXInsert(text, before: before, field: AXTextField(field),
+                                                        requireCountIncrease: !(selected?.contains(text) ?? false)) != nil
+        guard confirmed, isFocused(field, pid: pid) else {
+            return ExecOutcome(ok: false, error: "text_unverified", via: via, postedAt: t, planned: planned)
+        }
+        typedField = field
+        return ExecOutcome(ok: true, via: via, postedAt: t, observed: ["text": "verified"], planned: planned)
     }
 
     func postAll(_ evs: [OSEvent], to target: PostTarget) throws {
@@ -478,28 +577,31 @@ public final class Executor {
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:
     /// bring it forward (drive); background opens without taking focus.
     /// Returns an error string or nil. Replaceable in tests.
-    public var performOpen: (OpenTarget, Bool) -> String? = { target, activate in
+    var openedPID: pid_t?
+    public lazy var performOpen: (OpenTarget, Bool) -> String? = { [unowned self] target, activate in
         let ws = NSWorkspace.shared
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.activates = activate
         let done = DispatchSemaphore(value: 0)
-        var failed = false
+        var process: NSRunningApplication?
         switch target {
         case .app(let path):
-            ws.openApplication(at: URL(fileURLWithPath: path), configuration: cfg) { _, e in
-                failed = e != nil
+            ws.openApplication(at: URL(fileURLWithPath: path), configuration: cfg) { app, e in
+                if e == nil { process = app }
                 done.signal()
             }
         case .folder(let path):
             // Finder, never the folder's default handler: a folder only ever shows in Finder.
             guard let finder = ws.urlForApplication(withBundleIdentifier: "com.apple.finder") else { return "open_failed" }
-            ws.open([URL(fileURLWithPath: path, isDirectory: true)], withApplicationAt: finder, configuration: cfg) { _, e in
-                failed = e != nil
+            ws.open([URL(fileURLWithPath: path, isDirectory: true)], withApplicationAt: finder, configuration: cfg) { app, e in
+                if e == nil { process = app }
                 done.signal()
             }
         }
         if done.wait(timeout: .now() + 5) == .timedOut { return "open_timeout" }
-        return failed ? "open_failed" : nil
+        guard let process else { return "open_failed" }
+        self.openedPID = process.processIdentifier
+        return nil
     }
 
     /// With a target app, `open` may only bring that app forward.
@@ -511,21 +613,6 @@ public final class Executor {
         return Bundle(url: url)?.bundleIdentifier?.lowercased() == t
     }
 
-    // This action can navigate only to the Google results page. Treat
-    // everything in the request as one query, never a URL or another option.
-    static func googleResults(_ text: String) -> URL? {
-        guard !text.isEmpty, text.count <= 160 else { return nil }
-        var destination = URLComponents()
-        destination.scheme = "https"
-        destination.host = "www.google.com"
-        destination.path = "/search"
-        destination.queryItems = [URLQueryItem(name: "q", value: text)]
-        destination.percentEncodedQuery = destination.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return destination.url
-    }
-
-    var openResults: (URL) -> Bool = { NSWorkspace.shared.open($0) }
-
     /// `open "name"`: no input events. Dry-run resolves and reports only.
     /// Background opens without bringing anything forward; drive brings it
     /// forward. A session with a target app opens only that app. What the
@@ -534,16 +621,6 @@ public final class Executor {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
         // execute() refuses this first in Guide; kept here too so no path opens an app.
         if mode == .guide { return fail(Self.guideRefusal) }
-        let search = "Google Search: "
-        if name.hasPrefix(search) {
-            guard mode == .drive, targetApp == nil, held.isEmpty,
-                  let url = Self.googleResults(String(name.dropFirst(search.count))) else {
-                return fail("mode_unavailable")
-            }
-            let t = clock.now()
-            guard openResults(url) else { return fail("browser_open_failed") }
-            return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: ["open": "search"])
-        }
         guard let target = resolveOpen(name) else { return fail("open_not_found") }
         let kind: String
         switch target {
@@ -558,7 +635,18 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
+        openedPID = nil
         if let err = performOpen(target, mode == .drive) { return fail(err) }
+        if mode == .drive {
+            resetDriveFocus()
+            let pid: pid_t?
+            switch target {
+            case .app(let path): pid = openedPID ?? runningPID(path)
+            case .folder: pid = openedPID ?? Apps.find("com.apple.finder")?.processIdentifier
+            }
+            guard let pid, pid != ownPID, waitFrontmost(pid) else { return fail("app_not_active") }
+            drivePID = pid
+        }
         // Background opens without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
         // "Safari"` came back as no_target_app, or went to the app used before.
@@ -670,6 +758,7 @@ public final class Executor {
             return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
         case .typeElement(_, let text):
             var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus,
+                                      matchesFocus: { self.isFocused(node, pid: pid) },
                                       axInsert: { self.axType(text, app: app, planned: []) },
                                       clickCenter: { atCenter(.click(x: 0, y: 0, button: .left, count: 1)) })
             if out.ok { out.cursor = center }
@@ -679,33 +768,23 @@ public final class Executor {
         }
     }
 
-    /// `type #N`: focus the field (or click it), insert the text through AX,
-    /// else fall back to key events. In drive mode key events go to the
-    /// system, that is to the frontmost app, and AX focus does not bring the
-    /// target forward, so the fallback runs only while the target is
-    /// frontmost: if it is not, the element's centre is clicked (the pixel
-    /// path, with its window checks) and the target must then be frontmost,
-    /// otherwise nothing is typed (`off_target_element`). Background mode
-    /// posts keys to the target's pid, so it needs no such check.
+    /// Only insert in the exact element we found. AX focus by itself does
+    /// not bring an app forward. Background mode can act without activation.
     func typeIntoElement(_ text: String, pid: pid_t, mapping: Mapping?, focus: () -> Bool,
-                         axInsert: () -> ExecOutcome?, clickCenter: () -> ExecOutcome) -> ExecOutcome {
-        var clicked = false
-        if !focus() {
-            let c = clickCenter()
-            guard c.ok else { return c }
-            clicked = true
+                         matchesFocus: () -> Bool = { false }, axInsert: () -> ExecOutcome?,
+                         clickCenter: () -> ExecOutcome) -> ExecOutcome {
+        if (mode == .drive && frontmostPID() != pid) || !focus() {
+            let click = clickCenter()
+            guard click.ok else { return click }
+        }
+        if mode == .drive {
+            guard waitFrontmost(pid), matchesFocus() else {
+                return ExecOutcome(ok: false, error: "off_target_element", via: "none")
+            }
+            drivePID = pid
+            return execute(.type(text: text), mapping: mapping)
         }
         if let out = axInsert() { return out }
-        if mode == .drive && frontmostPID() != pid {
-            if !clicked {
-                let c = clickCenter()
-                guard c.ok else { return c }
-            }
-            guard waitFrontmost(pid) else {
-                return ExecOutcome(ok: false, error: "off_target_element", via: "none",
-                                   observed: ["detail": "target app is not frontmost; keys would reach another app"])
-            }
-        }
         let prevPreferAX = preferAX
         preferAX = false
         defer { preferAX = prevPreferAX }

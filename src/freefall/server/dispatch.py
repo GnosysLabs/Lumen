@@ -6,10 +6,10 @@ import uuid
 from io import BytesIO
 
 from PIL import Image
-from .. import draw, instant
+from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
-from ..brain.loop import Brain, RunResult
+from ..brain.loop import Brain
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line, quote
 from ..safety.gate import SafetyGate
@@ -151,12 +151,9 @@ class WireSink(Executor):
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
         self.clipboard_said = False
-        self.search_command = None
 
     async def execute(self, cmd, frame):
         s = self.s
-        if cmd.verb == "open" and cmd.args["text"].startswith("Google Search: ") and cmd is not self.search_command:
-            return ExecResult(cmd, error="search_not_requested")
         if self.scripted and not s.scripted_ok(s.mode):
             return ExecResult(cmd, error="dry_run_only")
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
@@ -214,8 +211,8 @@ class WireSink(Executor):
 
 # Client refusals the planner can work around. Nothing was posted for any of
 # them, so another turn is safe. A safety denial, a failed post or anything
-# unknown still stops the task, and so does every refusal in Drive mode, where
-# the real pointer and keyboard are in play.
+# unknown still stops the task. In Drive, only a missing editable focus
+# before any write is safe to replan.
 RECOVERY_HINTS = {
     "no_target_app": 'no app is receiving input yet. Write open "App name" for the app you need, or click '
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
@@ -231,6 +228,9 @@ MAX_RECOVERIES = 2  # refusals in a row before the task stops
 
 def recoverable(error, mode):
     """The planner hint for a client refusal it may recover from, else None."""
+    if mode == "drive" and error == "no_text_focus":
+        return ("No text was entered. Look at the new screen, open a document or window if needed, "
+                "and focus the intended editable field before typing. Do not ask the user to type.")
     if not isinstance(error, str) or mode not in ("background", "dry-run"):
         return None
     return RECOVERY_HINTS.get(error.split(":")[0].strip())
@@ -261,7 +261,7 @@ def address_text(cmd, session):
 class SessionBrain(Brain):
     _recoveries = 0
     _focus_change = None
-    _last_search = None
+    _focus_retries = 0
     _auto_return = None
 
     def frontmost_app(self):
@@ -315,13 +315,6 @@ class SessionBrain(Brain):
                 return
         if not s.local:
             self.executor.held.keys = list(s.state.get("held", []))
-        if address is not None and self._last_search == (self.frontmost_app(), address.casefold()):
-            if assessment:
-                assessment.cancel()
-            self._done_summary = None
-            self.killswitch.trigger("the same address or search was already entered. Check the browser result")
-            self.interrupt("repeated search")
-            return
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
         await s.emit("computer.safety.started", cmd_id=s.cmd_id)
@@ -340,10 +333,13 @@ class SessionBrain(Brain):
             if error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
-            elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
+            elif (hint := recoverable(error, s.mode)) and max(self._focus_retries, self._recoveries) < MAX_RECOVERIES:
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
                 self._recoveries += 1
+                if error == "no_text_focus":
+                    self._focus_retries += 1
+                    await s.ring.wait_for(lambda f: f.seq > frame.seq, 0.5)
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
                 if timing.extra.get("not_confirmed"):
@@ -356,23 +352,21 @@ class SessionBrain(Brain):
                 self.killswitch.trigger(reason)
         elif cmd.verb in MUTATING:
             self._recoveries = 0
-            if address is not None:
-                self._last_search = (browser, address.casefold())
-                if submit:
-                    if self.interrupted.is_set() or self.killswitch.stopped or timing.dispatched_t is None:
-                        return
-                    if browser != self.frontmost_app() or s.held or s.state.get("held"):
-                        self.killswitch.trigger("focus changed before Return")
-                        self.interrupt("focus changed")
-                        return
-                    now = s.clock.now()
-                    latest = s.ring.newest() or frame
-                    key = parse_line("press return")
-                    mark = ActionTiming(timing.turn, timing.index + 1, key.raw, latest.t, now, now, now, now)
-                    await self._dispatch(key, mark, latest)
-                    self._auto_return = timing.turn
-            elif cmd.verb != "press":
-                self._last_search = None
+            if cmd.verb == "type":
+                self._focus_retries = 0
+            if submit:
+                if self.interrupted.is_set() or self.killswitch.stopped or timing.dispatched_t is None:
+                    return
+                if browser != self.frontmost_app() or s.held or s.state.get("held"):
+                    self.killswitch.trigger("focus changed before Return")
+                    self.interrupt("focus changed")
+                    return
+                now = s.clock.now()
+                latest = s.ring.newest() or frame
+                key = parse_line("press return")
+                mark = ActionTiming(timing.turn, timing.index + 1, key.raw, latest.t, now, now, now, now)
+                await self._dispatch(key, mark, latest)
+                self._auto_return = timing.turn
             if s.mode == "drive" and not s.local:
                 if cmd.verb == "open":
                     self._focus_change = (s.clock.now(), 0.7)
@@ -417,47 +411,6 @@ class SessionBrain(Brain):
                 self.hints.pop()
         await self.report_updates()
         return result
-
-    async def _run(self, task):
-        s = self.executor.s
-        query = None
-        if (s.mode == "drive" and not s.local and not s.target_app and "google.search" in s.capabilities
-                and not self.executor.scripted and not s.held):
-            # Only user text can supply the search terms, including a final
-            # spoken request that Live delegated. Never use screen or tool text.
-            if s.current in s.user_tasks:
-                query = instant.google_query(task)
-            elif s.live and instant.google_query(task):
-                query = instant.google_query(s.live.user_text)
-        if query:
-            frame = s.ring.newest() or await s.ring.wait_first()
-            if frame is None:
-                return RunResult("error", error="No screen available for this search.")
-            self.task = task
-            cmd = parse_line("open " + quote("Google Search: " + query))
-            now = s.clock.now()
-            mark = ActionTiming(0, 1, cmd.raw, frame.t, now, now, now, now)
-            self.executor.search_command = cmd
-            try:
-                await self._dispatch(cmd, mark, frame)
-            finally:
-                self.executor.search_command = None
-            if self.killswitch.stopped or self.interrupted.is_set() or mark.extra.get("error"):
-                return RunResult("stopped", summary=self.killswitch.reason or "Search interrupted.")
-            # Workspace acceptance is not proof of page load. Never use the
-            # frame from before navigation or replay the same search as keys.
-            self._opened = None
-            since = self._last_dispatch_t
-            if since is None or not await s.ring.wait_change_after(since, 4):
-                return RunResult("unverified", error="The browser did not show a new screen after opening Google.")
-            await s.ring.wait_for(lambda f: f.t > since + 0.65, 1.2)
-            self.hints.append(
-                "Google search was already opened in the default browser. Read the results on screen. "
-                "If loading, wait briefly. Do not open another tab or repeat the search. "
-                "Find the requested information and give the user a useful answer including its source. "
-                "If blocked, explain what is visible."
-            )
-        return await super()._run(task)
 
     async def run(self, task):
         if not self.cfg.dry_run and not self.cfg.guide and hasattr(self.provider, "for_task"):

@@ -140,6 +140,7 @@ public final class ClientSession {
     }
 
     var queue: [WireCommand] = []
+    var focusTask: String?
     var inFlight: WireCommand?
     let work = DispatchQueue(label: "freefall.exec")
     let axWork = DispatchQueue(label: "freefall.ax")
@@ -195,9 +196,6 @@ public final class ClientSession {
     /// What this client tells the brain it can do.
     var capabilities: [String] {
         var c = Freefall.capabilities
-        if config.mode == .drive && !config.isPrivate && config.targetApp == nil {
-            c.append("google.search")
-        }
         if overlay != nil {
             c.append("draw")
             if config.drawingsVisible && config.captureMode == .screen && !config.isPrivate { c.append("draw.visible") }
@@ -624,6 +622,13 @@ public final class ClientSession {
             if let s = try? env.payload(SayEvent.self) { say(s.text) }
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
+                if t.state == "active", focusTask != t.task_id {
+                    focusTask = t.task_id
+                    work.async { [weak self] in self?.executor.resetDriveFocus() }
+                } else if t.task_id == focusTask && (t.state == "stopped" || t.state == "done") {
+                    focusTask = nil
+                    work.async { [weak self] in self?.executor.resetDriveFocus() }
+                }
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
                 events.task(t)
             }
@@ -645,7 +650,10 @@ public final class ClientSession {
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
                 if a.interrupted == true { voice.flush() }
-                if a.who == "user", a.active, !busy { overlay?.model.set(state: .listening) }
+                if a.who == "user", a.active, !busy {
+                    if focusTask == nil { work.async { [weak self] in self?.executor.resetDriveFocus() } }
+                    overlay?.model.set(state: .listening)
+                }
                 events.liveActivity(a)
             }
         case EventType.clockReport:
@@ -976,6 +984,9 @@ public final class ClientSession {
         guard inFlight?.cmd_id == cmd.cmd_id else { return }  // NACKed meanwhile
         inFlight = nil
         busy = !queue.isEmpty
+        // The planner needs the actual foreground app before deciding its next
+        // line. The periodic publisher skips updates while a command is busy.
+        if config.mode == .drive { publishState() }
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
         // While the model may see Freefall the pill can land in a frame, so

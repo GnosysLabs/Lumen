@@ -9,24 +9,6 @@ import Testing
 
 /// Everything here is offline: no screen capture, no microphone, no posted events.
 @Suite struct ClientTests {
-    @Test func explicitGoogleSearchOpensOnlyAnEncodedResultsPageInDrive() {
-        let query = "a recipe for chili & C++ #1"
-        let cmd = Command.open(target: "Google Search: " + query)
-        var opened = [URL]()
-        let backend = Executor(mode: .drive, poster: RecordingPoster())
-        backend.openResults = { opened.append($0); return true }
-        #expect(backend.execute(cmd, mapping: nil).ok)
-        #expect(opened.first?.absoluteString == "https://www.google.com/search?q=a%20recipe%20for%20chili%20%26%20C%2B%2B%20%231")
-        for mode in [InputMode.guide, .dryRun, .background] {
-            backend.mode = mode
-            #expect(!backend.execute(cmd, mapping: nil).ok)
-        }
-        backend.mode = .drive
-        backend.targetApp = "Safari"
-        #expect(!backend.execute(cmd, mapping: nil).ok)
-        #expect(opened.count == 1)
-    }
-
     @Test func inputTapDropsLateCallbacksAcrossRestarts() {
         // NSMapTable's Objective-C lookup can autorelease the returned owner.
         let second = autoreleasepool {
@@ -105,11 +87,11 @@ import Testing
         let blocked = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { false }, axInsert: { nil },
                                         clickCenter: { ExecOutcome(ok: false, error: "off_target_window: blocked", via: "none") })
         #expect(blocked.error == "off_target_window: blocked" && poster.log.isEmpty)
-        // Once the target is frontmost the key fallback runs (recorded here, not posted).
+        // Even in the right app a different focused field must not get the keys.
         e.frontmostPID = { 42 }
         let typed = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
                                       clickCenter: { Issue.record("no click needed"); return ExecOutcome(ok: true, via: "x") })
-        #expect(typed.ok && poster.log.contains { $0.0.kind == .unicode && $0.0.text == "Jev" })
+        #expect(typed.error == "off_target_element" && poster.log.isEmpty)
     }
 
     @Test func backgroundTypeIntoElementKeepsItsKeyFallback() {

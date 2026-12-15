@@ -10,7 +10,7 @@ import Testing
     final class Opens { var calls: [(OpenTarget, Bool)] = [] }
 
     func executor(_ mode: InputMode, target: String? = nil, opens: Opens) -> Executor {
-        let e = Executor(mode: mode, targetApp: target)
+        let e = Executor(mode: mode, targetApp: target, poster: RecordingPoster())
         e.resolveOpen = { name in
             switch name.lowercased() {
             case "safari": return .app(path: "/Applications/Safari.app")
@@ -19,11 +19,29 @@ import Testing
             default: return nil
             }
         }
-        e.performOpen = { t, activate in
+        e.frontmostPID = { 4242 }
+        e.performOpen = { [weak e] t, activate in
+            e?.openedPID = 4242
             opens.calls.append((t, activate))
             return nil
         }
         return e
+    }
+
+    @Test func driveBindsToTheOpenedAppAndChecksFocusBeforeTyping() {
+        let e = executor(.drive, opens: Opens())
+        e.frontmostWait = 0
+        e.frontmostPID = { 777 }
+        #expect(e.execute(.open(target: "FixtureApp"), mapping: nil).error == "app_not_active")
+        e.frontmostPID = { 4242 }
+        #expect(e.execute(.open(target: "FixtureApp"), mapping: nil).ok)
+        e.frontmostPID = { 777 }
+        #expect(e.execute(.type(text: "example"), mapping: nil).error == "focus_changed")
+        #expect(e.execute(.press(keys: ["return"]), mapping: nil).error == "focus_changed")
+        e.frontmostPID = { 4242 }
+        e.focusedNode = { _ in nil }
+        #expect(e.execute(.type(text: "example"), mapping: nil).error == "no_text_focus")
+        #expect(e.postedCount == 0)
     }
 
     @Test func openFollowsTheMode() {

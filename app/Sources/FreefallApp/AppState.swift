@@ -1213,8 +1213,19 @@ final class AppState: ObservableObject {
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
         var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
+        if out.ok, out.observed["text"] == "verified" {
+            s.text = "Text verified in the focused field"
+        } else if out.ok, out.via == "hid-events" || out.via == "pid-events" {
+            s.text = "Sent input to macOS"
+        }
         if !out.ok {
             switch out.error {
+            case "app_not_active": s.text = "The requested app didn’t come to the front."
+            case "focus_changed": s.text = "Focus changed. Stopped before sending input."
+            case "no_text_focus": s.text = "No editable field had focus."
+            case "secure_field": s.text = "Freefall won’t type into a password field."
+            case "unreadable_field": s.text = "This field doesn’t expose its text to macOS."
+            case "text_unverified": s.text = "Couldn’t verify the text. Stopped before submitting."
             case "accessibility_required": s.text = "Allow Freefall in System Settings → Privacy & Security → Accessibility."
             case "stale_target": s.text = "Target changed. Skipped for safety."
             case "no_target_app": s.text = "Couldn’t find the target app."

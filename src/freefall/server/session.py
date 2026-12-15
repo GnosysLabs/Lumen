@@ -812,8 +812,13 @@ class Session:
     # ------------------------------------------------------- instant commands
     INSTANT_ERRORS = {
         "open_not_found": "no app or folder by that name",
-        "browser_open_failed": "macOS could not open the default browser",
         "accessibility_required": "allow Freefall in System Settings → Privacy & Security → Accessibility",
+        "app_not_active": "the requested app did not come to the front",
+        "focus_changed": "focus changed before input could be sent",
+        "no_text_focus": "no editable field had focus",
+        "secure_field": "Freefall cannot type in a password field",
+        "unreadable_field": "the app did not expose its text field to macOS",
+        "text_unverified": "the text could not be verified, so nothing was submitted",
         "off_target_app": "this session only acts in its target app",
         "stale_target": "the screen changed; try again",
         "mode_unavailable": "that mode is not available",

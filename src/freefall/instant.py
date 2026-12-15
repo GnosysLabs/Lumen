@@ -102,28 +102,6 @@ def _quoted(s: str) -> str | None:
     return None
 
 
-def google_query(text: str) -> str | None:
-    """Extract only an explicitly requested Google search, without extra actions."""
-    request = text.strip().rstrip(".?!").strip()
-    m = re.fullmatch(
-        r"(?:(?:can|could|would) you )?(?:please )?"
-        r"(?:(?:go to |open )?google(?:\.com)? and (?:find(?: me)?|search(?: for)?|look up)"
-        r"|search google(?: for)?|google(?: for)?) (.+)",
-        request, re.I,
-    )
-    if not m:
-        return None
-    query = m[1].strip()
-    if not 1 <= len(query) <= 160 or not query.isprintable():
-        return None
-    if re.search(r"\b(?:and|then|using|instead|password|passcode|secret|token|api key)\b|[;:@]", query, re.I):
-        return None
-    # Do not reinterpret references to other Google applications as searches.
-    if re.match(r"(?:drive|mail|calendar|docs|sheets|slides|maps|photos|chrome)\b", query, re.I):
-        return None
-    return query
-
-
 def match(
     text: str,
     *,

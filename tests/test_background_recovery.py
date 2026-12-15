@@ -290,3 +290,26 @@ def test_copy_grammar():
     assert g.args == dict(x=640, y=400, w=320, h=200) and g.raw == "copy 640 400 320 200"
     # Only the app client lists it; the terminal runner cannot copy.
     assert "copy X Y W H" not in system_prompt(platform="macos")
+
+
+def test_drive_refocuses_after_no_write_but_never_repeats_uncertain_text(monkeypatch):
+    seen = []
+    planner(monkeypatch, [['type "example"', "press return"], ["click 4 6", 'type "example"', "press return"]], seen)
+
+    async def run():
+        async with client("drive", platform="macos", drive_consent=True) as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="Fill the search field with example and submit")
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            assert first["line"] == 'type "example"'
+            await refuse(ws, first, "no_text_focus")
+            click = (await until(ws, "computer.commands"))["cmds"][0]
+            assert click["line"].startswith("click ")
+            await ack(ws, click)
+            retry = (await until(ws, "computer.commands"))["cmds"][0]
+            assert retry["line"] == first["line"]
+            await refuse(ws, retry, "text_unverified")
+            await until(ws, "task.updated", state="stopped")
+
+    asyncio.run(run())
+    assert len(seen) == 2 and "No text was entered" in seen[1][1]
