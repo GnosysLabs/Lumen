@@ -192,7 +192,7 @@ public struct LabelPill: View {
     }
 }
 
-/// Countdown ring + summary + Cancel / Now. Replaces the label pill.
+/// A request for permission. The timer cancels the action if it expires.
 public struct ConfirmPill: View {
     public let summary: String
     public let remaining: Double
@@ -212,36 +212,51 @@ public struct ConfirmPill: View {
         self.onCancel = onCancel
     }
 
+    static func question(for summary: String) -> String {
+        switch summary.split(separator: " ").first {
+        case "type": return "Allow Freefall to type?"
+        case "press": return "Allow Freefall to press these keys?"
+        case "click", "double": return "Allow Freefall to click?"
+        case "open": return "Allow Freefall to open this?"
+        default: return "Allow Freefall to do this?"
+        }
+    }
+
     public var body: some View {
         let secs = Int(remaining.rounded(.up))
-        HStack(spacing: 8) {
-            ZStack {
-                Circle().stroke(hovering ? Theme.Palette.hold.opacity(0.2) : Theme.Palette.ink.opacity(0.12), lineWidth: 2.2)
-                Circle().trim(from: 0, to: total > 0 ? remaining / total : 0)
-                    .stroke(Theme.Palette.hold, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Text("\(secs)").font(Theme.Typography.monoStrong).foregroundStyle(Theme.Palette.ink)
+        let detail = summary.hasPrefix("type ") ? String(summary.dropFirst(5)) : summary
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Image(systemName: "hand.raised.fill").foregroundStyle(Theme.Palette.holdDeep)
+                Text(Self.question(for: summary)).font(Theme.Typography.headline)
+                Spacer()
+                Text(hovering ? "Timer paused" : "Cancels in \(secs)s")
+                    .font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
             }
-            .frame(width: 22, height: 22)
-            Text(summary).font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink).lineLimit(1)
-            Text("in \(secs) s").font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
-            Rectangle().fill(Theme.Palette.hairlineStrong).frame(width: 0.5, height: 18)
-            Button("Cancel", action: onCancel)
-                .buttonStyle(PillTextButton(color: Theme.Palette.ink, filled: true))
-                .keyboardShortcut(.cancelAction)
-            Button("Now", action: onApprove)
-                .buttonStyle(PillTextButton(color: Theme.Palette.canopy, filled: false))
-                .keyboardShortcut(.defaultAction)
+            ViewThatFits(in: .vertical) {
+                Text(verbatim: detail).fixedSize(horizontal: false, vertical: true)
+                ScrollView { Text(verbatim: detail).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+            .font(Theme.Typography.callout)
+            .frame(maxWidth: .infinity, maxHeight: 70, alignment: .topLeading)
+            .padding(9)
+            .background(Theme.Palette.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            HStack(spacing: 10) {
+                Spacer()
+                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
+                Button("Allow", action: onApprove)
+                    .buttonStyle(.borderedProminent).tint(Theme.Palette.canopy)
+            }
+            .controlSize(.large)
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 6)
-        .frame(height: 34)
-        .floatingSurface(Capsule(), material: .ultraThinMaterial)
-        .fixedSize()
+        .foregroundStyle(Theme.Palette.ink)
+        .padding(14)
+        .frame(width: 420)
+        .fixedSize(horizontal: false, vertical: true)
+        .floatingSurface(RoundedRectangle(cornerRadius: 18), material: .ultraThinMaterial)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Freefall wants to \(summary.lowercased()) in \(secs) seconds")
         .accessibilityAction(named: "Cancel", onCancel)
-        .accessibilityAction(named: "Do it now", onApprove)
+        .accessibilityAction(named: "Allow", onApprove)
     }
 }
 

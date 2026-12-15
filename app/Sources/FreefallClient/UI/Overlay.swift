@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Transparent panel covering one screen at screen-saver level. Click-through
-/// everywhere except over a pill (stop, cancel, now): `OverlayController`
+/// everywhere except over a pill (stop, cancel, allow): `OverlayController`
 /// turns mouse events on only while the pointer is over one. Never activates
 /// Freefall. `sharingType = .none` keeps it out of ScreenCaptureKit unless the
 /// user lets the model see Freefall.
@@ -93,19 +93,30 @@ struct OverlayRootView: View {
                         .position(x: x, y: center.y)
                         .allowsHitTesting(false)
                 }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
+            }
+            // Keep approvals still, fully on screen and available even with
+            // the floating companion hidden. The main display starts at (0,0).
+            let approval = model.confirm != nil
+            if approval ? origin == .zero : model.visible && onThisScreen {
                 PillContent(model: model, time: pose.time)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
-                    .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                    .frame(width: 600, height: approval ? 220 : 60)
+                    .position(x: approval ? size.width / 2 : center.x,
+                              y: approval ? min(156, size.height / 2) : center.y + Theme.Buddy.pillGap + 15)
             }
         }
         .coordinateSpace(name: "overlay")
         .frame(width: size.width, height: size.height)
         .onPreferenceChange(PillFrameKey.self) { r in
-            model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
+            if r.isNull {
+                if let old = model.pillRect, CGRect(origin: origin, size: size).contains(CGPoint(x: old.midX, y: old.midY)) {
+                    model.pillRect = nil
+                }
+            } else {
+                model.pillRect = r.offsetBy(dx: origin.x, dy: origin.y)
+            }
         }
         .accessibilityHidden(model.confirm == nil)
     }
