@@ -9,6 +9,17 @@ import Testing
 
 /// Everything here is offline: no screen capture, no microphone, no posted events.
 @Suite struct ClientTests {
+    @Test func driveTypesEachCharacterWithItsLayoutCodeAndPreservesUnicode() throws {
+        let text = "Example 42 🥑"
+        let events = try #require(Executor.typingEvents(text) { $0 == "E" ? KeyStroke(code: 14) : nil })
+        #expect(events.map(\.text) == text.map { String($0) })
+        #expect(events.allSatisfy { $0.kind == .unicode })
+        #expect(events.first?.keyCode == 14 && events.first?.flags == Keys.modifierFlags["shift"])
+        #expect(events.last?.keyCode == nil)
+        #expect(Executor.typingEvents("hello\n") == nil)
+        #expect(Executor.typingEvents("hello\tworld") == nil)
+    }
+
     @Test func inputTapDropsLateCallbacksAcrossRestarts() {
         // NSMapTable's Objective-C lookup can autorelease the returned owner.
         let second = autoreleasepool {

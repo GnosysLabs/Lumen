@@ -248,7 +248,7 @@ public final class Executor {
                 }
                 drivePID = pid
                 if case .type(let text) = cmd {
-                    return driveType(text, pid: pid, planned: planned)
+                    return driveType(text, pid: pid)
                 }
                 if case .press(let keys) = cmd, keys.contains("return"), let field = typedField {
                     guard isFocused(field, pid: pid) else { return focusError() }
@@ -286,10 +286,26 @@ public final class Executor {
         return frontmostPID() == pid
     }
 
-    /// Use the selection, never replace the whole document. Some applications
-    /// expose text but accept only keystrokes. Fall back only on a definite
-    /// refusal, never after a write that might still be settling.
-    func driveType(_ text: String, pid: pid_t, planned: [OSEvent]) -> ExecOutcome {
+    /// One key pair per character so native and web editors receive normal
+    /// key and input events. Keep Unicode for characters outside the layout.
+    /// Control characters require a literal selection write. Never convert
+    /// them to Return or Tab, which could submit a form or switch fields.
+    static func typingEvents(_ text: String, stroke: (String) -> KeyStroke? = KeyboardLayout.shared.resolveStroke) -> [OSEvent]? {
+        guard !text.contains(where: { $0.isNewline || $0 == "\t" }) else { return nil }
+        return text.map { ch in
+            let string = String(ch)
+            var event = OSEvent(.unicode, text: string)
+            if ch.isASCII, let code = stroke(string), code.code <= 50 {
+                event.keyCode = code.code
+                event.flags = code.flags | (ch.isUppercase ? Keys.modifierFlags["shift"] ?? 0 : 0)
+            }
+            return event
+        }
+    }
+
+    /// AX supplies focus and read-back. A successful AXSelectedText write can
+    /// leave a web editor completely unchanged, so type through its input path.
+    func driveType(_ text: String, pid: pid_t) -> ExecOutcome {
         let deadline = Date().addingTimeInterval(frontmostWait)
         var field: AXNode?
         repeat {
@@ -309,30 +325,32 @@ public final class Executor {
             return ExecOutcome(ok: false, error: "unreadable_field", via: "none")
         }
         let selected = field.string(kAXSelectedTextAttribute)
-        let canInsert = field.isSettable(kAXSelectedTextAttribute)
+        let keys = Self.typingEvents(text)
         guard isFocused(field, pid: pid) else { return focusError() }
-
         let t = clock.now()
-        var via = "ax-insert"
-        let write = canInsert ? AXUIElementSetAttributeValue(field.element, kAXSelectedTextAttribute as CFString, text as CFString)
-                            : AXError.attributeUnsupported
-        if write != .success && write != .cannotComplete {
-            guard isFocused(field, pid: pid), field.value == before else { return focusError() }
+        let via: String
+        if let keys {
             via = "pid-events"
             do {
-                try postAll(planned, to: .process(pid))
+                try postAll(keys, to: .process(pid))
             } catch {
+                return ExecOutcome(ok: false, error: "text_unverified", via: via, postedAt: t)
+            }
+        } else {
+            via = "ax-insert"
+            guard field.set(kAXSelectedTextAttribute, text as CFString) else {
                 return ExecOutcome(ok: false, error: "text_unverified", via: via, postedAt: t)
             }
         }
         let replacedSame = selected == text && field.value == before && field.string(kAXSelectedTextAttribute) == ""
         let confirmed = replacedSame || waitForAXInsert(text, before: before, field: AXTextField(field),
-                                                        requireCountIncrease: !(selected?.contains(text) ?? false)) != nil
+                                                        requireCountIncrease: !(selected?.contains(text) ?? false),
+                                                        timeout: 0.65) != nil
         guard confirmed, isFocused(field, pid: pid) else {
-            return ExecOutcome(ok: false, error: "text_unverified", via: via, postedAt: t, planned: planned)
+            return ExecOutcome(ok: false, error: "text_unverified", via: via, postedAt: t, planned: keys ?? [])
         }
         typedField = field
-        return ExecOutcome(ok: true, via: via, postedAt: t, observed: ["text": "verified"], planned: planned)
+        return ExecOutcome(ok: true, via: via, postedAt: t, observed: ["text": "verified"], planned: keys ?? [])
     }
 
     func postAll(_ evs: [OSEvent], to target: PostTarget) throws {
@@ -489,9 +507,9 @@ public final class Executor {
         return true
     }
 
-    func waitForAXInsert(_ text: String, before: String, field: AXTextField, requireCountIncrease: Bool) -> String? {
+    func waitForAXInsert(_ text: String, before: String, field: AXTextField, requireCountIncrease: Bool, timeout: Double? = nil) -> String? {
         let stepUs: useconds_t = 10_000  // 10 ms
-        let maxPolls = max(0, Int((axTypeSettleTimeout * 1000 / 10).rounded()))
+        let maxPolls = max(0, Int(((timeout ?? axTypeSettleTimeout) * 1000 / 10).rounded()))
         for attempt in 0...maxPolls {
             let after = field.readValue() ?? ""
             if Self.didAXInsert(text, before: before, after: after, requireCountIncrease: requireCountIncrease) {

@@ -138,7 +138,7 @@ public final class CGEventPoster: EventPoster {
         case .unicode:
             let units = Array((e.text ?? "").utf16)
             for down in [true, false] {
-                guard let ev = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
+                guard let ev = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(e.keyCode ?? 0), keyDown: down) else {
                     throw PostError.createFailed("unicode")
                 }
                 units.withUnsafeBufferPointer { ev.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress) }
