@@ -291,8 +291,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func show(_ name: String) {
         popover.performClose(nil)
         if let w = windows[name] {
+            if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
             w.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            w.orderFrontRegardless()
             return
         }
         let w = AppWindows.make(name, state: state) { [weak self] in
@@ -302,8 +303,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         w.isReleasedWhenClosed = false
         w.center()
         windows[name] = w
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         w.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        w.orderFrontRegardless()  // menu-bar app: macOS 14+ may not bring it forward otherwise
     }
 }
 
