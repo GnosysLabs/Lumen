@@ -2,82 +2,89 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-/// Settings: 700 x 520, sidebar + grouped forms.
+/// Settings shares its selection with the shortcuts in the command window.
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
         case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
         var id: String { rawValue }
-        var icon: (String, Color) {
+        var icon: String {
             switch self {
-            case .general: return ("gearshape.fill", .gray)
-            case .voice: return ("mic.fill", P.canopy)
-            case .models: return ("cpu", P.sky)
-            case .safety: return ("shield.fill", P.hold)
-            case .shortcuts: return ("command", .gray)
-            case .privacy: return ("lock.fill", P.landed)
-            case .about: return ("info", .gray)
+            case .general: return "gearshape.fill"
+            case .voice: return "mic.fill"
+            case .models: return "cpu"
+            case .safety: return "shield.fill"
+            case .shortcuts: return "command"
+            case .privacy: return "lock.fill"
+            case .about: return "info"
             }
         }
     }
 
     @ObservedObject var state: AppState
-    @State var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
 
     var body: some View {
-        NavigationSplitView {
-            List(Pane.allCases, selection: $pane) { p in
-                Label {
-                    Text(p.rawValue).font(T.body)
-                } icon: {
-                    Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(p.icon.1.opacity(0.85)))
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    BuddyView(state: .idle)
+                    Text("Freefall").font(.system(size: 18, weight: .bold, design: .rounded))
+                }.padding(.leading, 9).padding(.bottom, 17)
+                ForEach(Pane.allCases) { p in
+                    let selected = p == state.settingsPane
+                    Button { state.settingsPane = p } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: p.icon).frame(width: 18)
+                            Text(p.rawValue)
+                            Spacer()
+                        }
+                        .foregroundStyle(selected ? OB.accentText : OB.ink2)
+                        .font(.system(size: 14, weight: selected ? .semibold : .medium))
+                        .padding(.horizontal, 11).frame(height: 36)
+                        .background(selected ? P.canopySoft : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .tag(p)
+                Spacer()
             }
-            .navigationSplitViewColumnWidth(170)
-        } detail: {
-            Group {
-                switch pane ?? .general {
-                case .general: general
-                case .models: models
-                case .safety: safety
-                case .privacy: privacy
-                case .shortcuts: shortcuts
-                case .voice: voice
-                case .about: about
+            .padding(.horizontal, 13).padding(.top, 21).frame(width: 185)
+            .background(alignment: .bottom) {
+                Horizon().frame(height: 116).mask(LinearGradient(colors: [.clear,.white], startPoint: .top, endPoint: .bottom))
+            }
+            .background(OB.surface)
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+                Text(state.settingsPane.rawValue).font(.system(size: 23, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 21).padding(.top, 21)
+                Group {
+                    switch state.settingsPane {
+                    case .general: general
+                    case .models: models
+                    case .safety: safety
+                    case .privacy: privacy
+                    case .shortcuts: shortcuts
+                    case .voice: voice
+                    case .about: about
+                    }
                 }
-            }
-            .formStyle(.grouped)
-            .toggleStyle(CanopySwitch())
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.top, 14)
+                .formStyle(.grouped)
+                .toggleStyle(CanopySwitch())
             }
         }
-        .tint(P.canopy)
-        .frame(width: 700, height: 520)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onChange(of: state.keyAccount) { _, _ in keyDraft = KeychainDraft() }
+        .tint(OB.accentText)
+        .frame(width: 780, height: 580)
     }
 
     var general: some View {
         Form {
-            Section(header: FormHeader("Behaviour")) {
+            Section(header: FormHeader("Controls")) {
                 LabeledContent("Input mode") {
-                    ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 320)
+                    ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 385)
+                        .disabled(state.current != nil || state.live || state.listening)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("Speed")
-                        Spacer()
-                        Text("Careful").font(T.caption).foregroundStyle(P.ink3)
-                        Slider(value: $state.speed, in: 0...1, step: 0.5).frame(width: 150)
-                        Text("Fast").font(T.caption).foregroundStyle(P.ink3)
-                    }
-                    Text("Careful waits for the screen to settle after every step.").font(T.callout).foregroundStyle(P.ink2)
-                }
-                Toggle("Show the buddy", isOn: $state.showBuddy)
+                Toggle("Show the companion", isOn: $state.showBuddy)
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
             }
             Section(header: FormHeader("Drawing on screen")) {
@@ -103,8 +110,6 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
             }
             startupSection
-            safetySection
-            brainSection
             Section(header: FormHeader("Setup")) {
                 LabeledContent("Onboarding") {
                     Button("Run onboarding again") { state.runOnboarding() }
@@ -164,20 +169,6 @@ struct SettingsView: View {
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            LabeledContent("Provider and model") {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = BrainLaunch.provider(named: name).defaultModel
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
-                }
-            }
-            ChatGPTPlanRow(state: state)
         }
     }
 
@@ -197,19 +188,46 @@ struct SettingsView: View {
     }
 
     @State var keyDraft = KeychainDraft()
-    @State var keyAccount = "OPENAI_API_KEY"
 
     var models: some View {
         Form {
-            brainSection
+            Section(header: FormHeader("Tasks and push-to-talk")) {
+                LabeledContent("Provider and model") {
+                    HStack {
+                        Picker("", selection: Binding(get: { state.provider }, set: { name in
+                            if let key = BrainLaunch.provider(named: name).keyAccount { state.keyAccount = key }
+                            state.chooseModel(name)
+                        })) {
+                            ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
+                        }.labelsHidden().frame(width: 150)
+                        TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 170)
+                            .onSubmit { state.brainSettingsChanged() }
+                    }
+                }
+                ChatGPTPlanRow(state: state)
+            }
+            Section(header: FormHeader("Live voice")) {
+                Picker("Live provider", selection: Binding(get: { state.liveProvider }, set: state.selectLiveProvider)) {
+                    Text("Gemini Live").tag(LiveProviders.appDefault)
+                    Text("OpenAI Realtime").tag("openai-realtime:gpt-realtime-2.1")
+                    if ![LiveProviders.appDefault, "openai-realtime:gpt-realtime-2.1"].contains(state.liveProvider) {
+                        Text(state.liveProvider).tag(state.liveProvider)
+                    }
+                }
+                HStack {
+                    Text("Live streams your screen and microphone. It needs a separate \(state.liveName) API key, even with a ChatGPT plan.")
+                        .font(T.callout).foregroundStyle(OB.ink2)
+                    Spacer()
+                    if state.keyAccount != state.liveAccount {
+                        Button("Select key") { state.keyAccount = state.liveAccount }
+                    }
+                }
+            }
             Section(header: FormHeader("API keys")) {
-                Picker("Key", selection: $keyAccount) {
+                Picker("Key", selection: $state.keyAccount) {
                     ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
                 }
-                .onChange(of: keyAccount) { _, _ in
-                    keyDraft = KeychainDraft()
-                }
-                if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
+                if state.keyIsSaved(state.keyAccount) && !keyDraft.replacing {
                     LabeledContent("Saved in Keychain") {
                         Button("Replace") { keyDraft.beginReplacement() }
                     }
@@ -217,16 +235,18 @@ struct SettingsView: View {
                     HStack {
                         SecureField("Paste the key", text: $keyDraft.value)
                         Button("Save") {
-                            if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
-                                state.keySaved(account: keyAccount)
+                            if keyDraft.save(using: { KeychainStore.save($0, account: state.keyAccount) }) {
+                                state.keySaved(account: state.keyAccount)
+                                if state.keyAccount == state.liveAccount { state.liveError = nil }
                             }
                         }.disabled(!keyDraft.canSave)
                     }
                 }
                 if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Freefall hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
+                Text("Keys stay in your login Keychain. Saving restarts the local service. A remote service uses its own keys.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
+            brainSection
         }
     }
 
@@ -344,14 +364,18 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
+                Text("Hold \(state.companion.talk.display) to speak or click the mic to start and finish. Live keeps the microphone open.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {
+                if state.localDictation {
+                    Label("Push-to-talk uses English Whisper on this Mac. Only the transcript goes to the planner.", systemImage: "waveform")
+                        .font(T.callout).foregroundStyle(OB.ink2)
+                }
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Voice stays on this Mac")
-                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
+                        Text("Voice stays on this Mac (Whisper server)")
+                        Text("Requires a running Whisper server at \(BrainLaunch.Voice.localURL). Keeps audio local and disables Live. The transcript goes to your selected model.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
@@ -361,7 +385,7 @@ struct SettingsView: View {
                 })) {
                     ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
                 }
-                Text("The language you speak. It goes to speech to text and tells the model how to read your request. Applies to the brain Freefall starts.")
+                Text("The built-in Whisper fallback understands English. Other languages require a configured transcription provider.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Spoken replies")) {

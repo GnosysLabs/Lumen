@@ -2,11 +2,10 @@ import FreefallClient
 import SwiftUI
 
 /// History: tasks by day, each action with its six clocks
-/// (See, Send, Think, Act, App, Check). 780 x 520.
+/// (See, Send, Think, Act, App, Check). 860 x 560.
 struct HistoryView: View {
     @ObservedObject var state: AppState
-    @State var selection: String?
-    @State var query = ""
+    private var query: String { state.historyQuery }
 
     var filtered: [TaskRecord] {
         Self.filter(state.tasks, matching: query)
@@ -32,26 +31,26 @@ struct HistoryView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $selection) {
+            List(selection: $state.historySelection) {
                 ForEach(groups, id: \.0) { g in
                     Section(g.0) {
                         ForEach(g.1) { t in row(t).tag(t.id) }
                     }
                 }
             }
-            .searchable(text: $query, placement: .sidebar, prompt: "Search tasks")
-            .navigationSplitViewColumnWidth(230)
+            .searchable(text: $state.historyQuery, placement: .sidebar, prompt: "Search tasks")
+            .navigationSplitViewColumnWidth(254)
         } detail: {
-            if let t = Self.detailTask(from: state.tasks, matching: query, selection: selection) {
-                detail(t)
+            if let t = Self.detailTask(from: state.tasks, matching: query, selection: state.historySelection) {
+                detail(t).id(t.id)
             } else {
                 Text(query.isEmpty ? "No tasks yet" : "No tasks match your search").font(T.body).foregroundStyle(P.ink2)
             }
         }
         .tint(P.canopy)
-        .frame(width: 780, height: 520)
+        .frame(width: 860, height: 560)
         .onAppear {
-            if selection == nil { selection = Self.detailTask(from: state.tasks, matching: query, selection: nil)?.id }
+            if state.historySelection == nil { state.historySelection = Self.detailTask(from: state.tasks, matching: query, selection: nil)?.id }
         }
     }
 
@@ -75,7 +74,11 @@ struct HistoryView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(t.title).font(T.title).foregroundStyle(P.ink)
+                    HStack {
+                        Text(t.title).font(.system(size: 21, weight: .semibold, design: .rounded)).foregroundStyle(OB.ink)
+                        Spacer()
+                        Text(t.state.capitalized).font(T.label).foregroundStyle(t.landed ? OB.ok : OB.ink2)
+                    }
                     Text(meta(t, waited: waited)).font(T.caption).foregroundStyle(P.ink2)
                 }
                 if !t.notes.isEmpty {
@@ -102,10 +105,10 @@ struct HistoryView: View {
                     }.buttonStyle(SecondaryButton())
                 }
             }
-            .padding(20)
+            .padding(22)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(P.surface)
+        .background(OB.surface)
     }
 
     func meta(_ t: TaskRecord, waited: Double) -> String {
@@ -143,10 +146,10 @@ struct HistoryView: View {
             Text("\(n)").font(T.mono).foregroundStyle(P.ink3).frame(width: 16, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(s.line).font(T.mono).foregroundStyle(P.ink).lineLimit(1)
-                Text(s.text).font(T.caption).foregroundStyle(P.ink3).lineLimit(1)
+                Text(s.text).font(T.callout).foregroundStyle(s.ok ? OB.ink2 : P.cutaway).lineLimit(s.ok ? 1 : 3).help(s.text)
             }
-            .frame(width: 170, alignment: .leading)
-            Image(systemName: s.ok ? "checkmark" : "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(s.ok ? P.canopy : P.cutaway)
+            .frame(width: 188, alignment: .leading)
+            Image(systemName: s.ok ? "checkmark" : "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(s.ok ? OB.ok : P.cutaway)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 1) {
                     ForEach(0..<6) { i in

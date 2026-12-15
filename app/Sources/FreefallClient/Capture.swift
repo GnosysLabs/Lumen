@@ -18,6 +18,7 @@ public struct CapturedFrame: Sendable {
     /// `Mapping` works unchanged.
     public var display: DisplayGeometry
     public var changedRect: [Int]?
+    public var changedTiles: [CGRect]? = nil
     public var cropped = false
     /// Target-app capture: how many of the app's windows the frame shows.
     public var windows: Int?
@@ -445,6 +446,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         lastSent = ts
         framesSent += 1
         onFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,
+                              changedTiles: changed?.isEmpty == false ? gate.changedTiles : nil,
                               cropped: area != fullDisplay, windows: windows))
     }
 

@@ -177,6 +177,7 @@ public struct FrameHistory: Sendable {
         public var seq: UInt32
         public var ts: Double
         public var changedRect: [Int]?
+        public var changedTiles: [CGRect]? = nil
     }
 
     public var staleMs: Double
@@ -188,8 +189,8 @@ public struct FrameHistory: Sendable {
         self.capacity = capacity
     }
 
-    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?) {
-        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect))
+    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?, changedTiles: [CGRect]? = nil) {
+        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect, changedTiles: changedTiles))
         if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
     }
 
@@ -209,7 +210,11 @@ public struct FrameHistory: Sendable {
             if r.isEmpty { continue }  // heartbeat: nothing changed since the previous frame
             guard r.count == 4 else { return true }
             let hit = p.x + radius >= r[0] && p.x - radius <= r[0] + r[2] && p.y + radius >= r[1] && p.y - radius <= r[1] + r[3]
-            if hit { return true }
+            if hit {
+                guard let tiles = e.changedTiles, !tiles.isEmpty else { return true }
+                let area = CGRect(x: p.x - radius, y: p.y - radius, width: 2 * radius + 1, height: 2 * radius + 1)
+                if tiles.contains(where: { $0.intersects(area) }) { return true }
+            }
         }
         return false
     }

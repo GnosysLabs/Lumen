@@ -14,7 +14,7 @@ from io import BytesIO
 from PIL import Image
 
 from .. import draw, instant
-from ..audio.stt import AudioTooLong, MissingSTTKey, make_stt, voice_stays_local
+from ..audio.stt import AudioTooLong, MacWhisper, MissingSTTKey, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.prompt import BACKGROUND_HINT
@@ -153,6 +153,7 @@ class Session:
         self.ws = ws
         self.local = ws is None
         self.cfg = cfg
+        self.mac_whisper = MacWhisper.fallback(cfg)
         self.id = "s_" + uuid.uuid4().hex
         self.clock = SessionClock()
         self.ring = FrameRing(cfg.ring_size)
@@ -321,6 +322,7 @@ class Session:
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.
             voice_local=voice_stays_local(self.cfg),
+            **({"push_to_talk_local": True} if self.mac_whisper else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
 
@@ -395,7 +397,10 @@ class Session:
     async def listen(self, pcm):
         try:
             # Silence is never transcribed (nor sent to a cloud speech service).
-            text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000) if heard_speech(pcm, 24000) else ""
+            text = ""
+            if heard_speech(pcm, 24000):
+                stt = self.mac_whisper or make_stt(self.cfg.stt, self.cfg)
+                text = await stt.transcribe(pcm, 24000)
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
             text = clean_transcript(text)
@@ -492,6 +497,14 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
+                if self.current:
+                    reason = {
+                        "user-input": "Stopped when you took control of the mouse or keyboard.",
+                        "escape": "Stopped with Escape or the Stop button.",
+                        "permission": "Stopped because a permission was unavailable.",
+                    }.get(d.get("scope"))
+                    if reason:
+                        self.tasks.note(reason, self.current)
                 await self.stop()
                 if d.get("scope") == "escape":
                     await self.live_stop()  # Esc twice ends the live session too
@@ -857,7 +870,7 @@ class Session:
 
     # ------------------------------------------------------------- live mode
     async def live_start(self, provider=None):
-        from ..live import LiveAgent, ProviderGrounder, Resolver, make_backend
+        from ..live import LIVE_VENDORS, LiveAgent, ProviderGrounder, Resolver, make_backend
 
         if self.live is not None or self.guard_tripped():
             return
@@ -873,24 +886,40 @@ class Session:
                 error="Voice stays on this Mac is on: Live mode would stream your voice to its model",
             )
             raise ValueError("live mode is off while voice stays on this Mac")
-        backend = make_backend(provider or cfg.live_provider, cfg, silence_ms=cfg.live_silence_ms)
-        grounder = None
-        if cfg.grounder:
-            try:
-                grounder = ProviderGrounder(cfg.grounder, cfg)
-            except Exception:
-                grounder = None
-        ax = self.ax_query if "ax.query" in self.capabilities else None
-        decider = get_decider(cfg.decider, cfg)
-        elements = self.elements if self.target_app and not self.local else None
-        resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
-        agent = LiveAgent(self, backend, resolver, decider)
+        vendor = LIVE_VENDORS.get(split_spec(spec)[0])
+        company = {"gemini": "Gemini", "openai": "OpenAI"}.get(vendor)
+        if company and not cfg.api_key(vendor):
+            log(f"Live unavailable: missing {company} API key")
+            await self.emit("live.state", on=False, provider=spec, error=f"Add your {company} API key to use Live.")
+            return
+        backend = None
         try:
-            await agent.start()
-        except Exception:
-            await backend.close()
-            await self.emit("live.state", on=False, provider=backend.name, error="cannot start the live session")
-            raise ValueError("live session failed to start") from None
+            backend = make_backend(spec, cfg, silence_ms=cfg.live_silence_ms)
+            grounder = None
+            if cfg.grounder:
+                try:
+                    grounder = ProviderGrounder(cfg.grounder, cfg)
+                except Exception:
+                    grounder = None
+            ax = self.ax_query if "ax.query" in self.capabilities else None
+            decider = get_decider(cfg.decider, cfg)
+            elements = self.elements if self.target_app and not self.local else None
+            resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
+            agent = LiveAgent(self, backend, resolver, decider)
+            await asyncio.wait_for(agent.start(), timeout=20)
+        except Exception as exc:
+            # Provider exception strings can contain a URL with credentials.
+            log(f"Live startup failed ({company or 'other'}): {type(exc).__name__}")
+            if backend is not None:
+                try:
+                    await backend.close()
+                except Exception:
+                    log("Live cleanup failed")
+            await self.emit(
+                "live.state", on=False, provider=spec,
+                error=f"Couldn’t connect to {company or 'Live'}. Check your API key and network.",
+            )
+            return
         self.live = agent
         self.audio.clear()
         self.audio_overflow = False

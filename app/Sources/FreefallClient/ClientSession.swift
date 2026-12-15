@@ -79,6 +79,8 @@ public struct GuideMark: Equatable, Sendable {
 public struct SessionEvents {
     public var log: (String) -> Void = { _ in }
     public var connected: (SessionCreated) -> Void = { _ in }
+    public var stopped: () -> Void = {}
+    public var captureError: (String) -> Void = { _ in }
     public var disconnected: (String) -> Void = { _ in }
     public var label: (LabelUpdated) -> Void = { _ in }
     public var task: (TaskUpdated) -> Void = { _ in }
@@ -295,6 +297,7 @@ public final class ClientSession {
         c.onError = { [weak self] e in
             DispatchQueue.main.async {
                 self?.events.log(e)
+                self?.events.captureError(e)
                 if e.contains("target app exited") { self?.capturing = false }
             }
         }
@@ -304,6 +307,7 @@ public final class ClientSession {
             do { try await c.start() } catch {
                 await MainActor.run {
                     self.capturing = false
+                    self.events.captureError(error.localizedDescription)
                     self.events.log("capture failed: \(error.localizedDescription)")
                 }
             }
@@ -371,8 +375,8 @@ public final class ClientSession {
     /// Push to talk released. Carries the pointer at that moment, so a spoken
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
-    public func endAudio() {
-        let p = Displays.pointer
+    public func endAudio(at point: CGPoint? = nil) {
+        let p = point ?? Displays.pointer
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
     }
 
@@ -486,7 +490,7 @@ public final class ClientSession {
         guard connection.isOpen else { return }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
-        history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
+        history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect, changedTiles: f.changedTiles)
         frames[f.seq] = f.mapping
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
         latest = f.mapping
@@ -1003,6 +1007,7 @@ public final class ClientSession {
         queue.removeAll()
         insertPending = false
         if scope == .escape {
+            events.stopped()
             voice.flush()
             escapePressed()
         }

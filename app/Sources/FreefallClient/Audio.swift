@@ -152,10 +152,19 @@ public final class MicStreamer {
                                      &id, UInt32(MemoryLayout<UInt32>.size))
         }
         let fmt = input.outputFormat(forBus: 0)
-        converter = PCMConverter(from: fmt)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0, let pcm = PCMConverter(from: fmt) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        converter = pcm
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
-        try engine.start()
-        running = true
+        do {
+            try engine.start()
+            running = true
+        } catch {
+            input.removeTap(onBus: 0)
+            chunker = PCMChunker()
+            throw error
+        }
     }
 
     public func stop() {

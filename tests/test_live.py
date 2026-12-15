@@ -731,3 +731,23 @@ def test_live_agent_cancels_inflight_tool_on_tool_cancel():
         await s.live_stop()
 
     asyncio.run(run())
+
+
+def test_missing_live_key_leaves_the_same_session_usable(monkeypatch):
+    monkeypatch.setattr(Config, "api_key", lambda self, vendor: None)
+
+    async def run():
+        s, _ = local_session()
+        s.emit = AsyncMock()
+        try:
+            await s.receive(json.dumps({"type": "live.start", "data": {"provider": "gemini-live:gemini-4-live"}}))
+            assert s.live is None
+            event = s.emit.await_args
+            assert event.args == ("live.state",)
+            assert not event.kwargs["on"] and "Gemini API key" in event.kwargs["error"]
+            await s.live_start("fake:fixture")
+            assert s.live is not None
+        finally:
+            await s.close()
+
+    asyncio.run(run())

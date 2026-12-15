@@ -30,7 +30,7 @@ struct Keycap: View {
     }
 }
 
-/// Dry-run | Background | Drive | Guide, styled like the mock (white selected segment on a sunken track).
+/// Shared mode control for the command window and Settings.
 struct ModeSegments: View {
     @Binding var mode: InputMode
     var driveAllowed: Bool
@@ -39,32 +39,44 @@ struct ModeSegments: View {
             ForEach(InputMode.allCases, id: \.self) { m in
                 let disabled = m == .drive && !driveAllowed
                 Button { if !disabled { mode = m } } label: {
-                    Text(m.title)
-                        .font(.system(size: 12, weight: mode == m ? .semibold : .regular))
-                        .foregroundStyle(disabled ? P.ink3 : P.ink)
+                    VStack(spacing: 4) {
+                        Image(systemName: disabled ? "lock" : m.symbol).font(.system(size: 14, weight: .medium))
+                        Text(m.title).font(.system(size: 12, weight: .semibold))
+                    }
+                        .foregroundStyle(disabled ? P.ink3 : mode == m ? OB.accentText : OB.ink2)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 24)
+                        .frame(height: 50)
                         .background {
                             if mode == m {
-                                RoundedRectangle(cornerRadius: Theme.Radius.segment).fill(P.surface)
+                                RoundedRectangle(cornerRadius: 10).fill(OB.surface)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(P.canopy.opacity(0.45)))
                                     .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
                             }
                         }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(disabled)
                 .help(disabled ? "Turn on Allow Drive mode in Settings first" : m.note)
                 .accessibilityLabel(m.title)
                 .accessibilityAddTraits(mode == m ? .isSelected : [])
             }
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 9).fill(P.surfaceSunken))
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 13).fill(OB.card))
         .animation(Theme.Motion.snappy, value: mode)
     }
 }
 
 extension InputMode {
+    var symbol: String {
+        switch self {
+        case .dryRun: return "eye"
+        case .background: return "square.on.square"
+        case .drive: return "cursorarrow"
+        case .guide: return "map"
+        }
+    }
     var title: String {
         switch self {
         case .dryRun: return "Dry-run"
@@ -76,9 +88,9 @@ extension InputMode {
     var note: String {
         switch self {
         case .dryRun: return "Shows what it would do. Nothing is clicked."
-        case .background: return "Acts in your apps while you keep working. Your pointer stays put."
-        case .drive: return "Uses your real mouse and keyboard. Move to take over."
-        case .guide: return "Explains, points and draws. You do the clicking; it never acts."
+        case .background: return "Works in your apps without moving your pointer."
+        case .drive: return "Uses your mouse and keyboard. Move the pointer to take over."
+        case .guide: return "Shows you where to click and explains each step."
         }
     }
 }
@@ -91,8 +103,8 @@ struct StepGlyph: View {
         ZStack {
             switch status {
             case .done:
-                Circle().fill(P.canopySoft)
-                Image(systemName: "checkmark").font(.system(size: 7.5, weight: .bold)).foregroundStyle(P.canopy)
+                Circle().fill(P.landed.opacity(0.14))
+                Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(OB.ok)
             case .active:
                 Circle().fill(P.canopySoft)
                 Circle().fill(P.canopy).frame(width: 6, height: 6)
@@ -179,7 +191,7 @@ struct CanopySwitch: ToggleStyle {
 struct FormHeader: View {
     let text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(T.caption).foregroundStyle(P.ink3) }
+    var body: some View { Text(text).font(T.headline).foregroundStyle(OB.ink2) }
 }
 
 func formatDuration(_ s: Double) -> String {

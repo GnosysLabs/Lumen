@@ -152,6 +152,10 @@ freefall replay runs/                                                  # timing 
 
 ### Voice that stays on your Mac
 
+**English push-to-talk without an API key.** The Mac app can use a local copy of whisper.cpp when its default OpenAI transcription key is missing. Install `whisper-cli` at `/opt/homebrew/bin` or `/usr/local/bin` and put `ggml-small.en.bin` in `~/Library/Application Support/Freefall/`. Reopen Freefall and leave the language on Detect or English. The app pipes audio to Whisper and sends the transcript to your chosen planner. The Whisper server switch below is a separate option.
+
+**Live voice** streams continuously and requires its own API key. Open **Settings → Models** to choose Gemini Live or OpenAI Realtime and save the matching key. A ChatGPT plan covers planning through Codex. You can keep using typed requests and push-to-talk when Live is unavailable.
+
 `--stt whisper-local` (in the app: Settings > Voice > "Voice stays on this Mac") turns speech into text on a Whisper server on this Mac. Freefall sends the audio only to a literal loopback address (127.0.0.1 or ::1), never follows a redirect, ignores proxy settings for this call and sends no key. Live mode is refused while it is on, because Live streams the microphone to its model. The text of your request still goes to the model you picked. No model is bundled; install the server once (tested with whisper.cpp v1.9.5, commit `d1be6fde11ac6e0407606b4e42fe72d34add8037`):
 
 ```bash
@@ -192,7 +196,7 @@ Live mode is a preview. Results with real models are still being measured, and t
   <img src="assets/freefall-app-onboarding-light.png" alt="Freefall onboarding, step 4 of 6: Pick a model, with a provider menu, the model name, a field to paste the key into the Keychain, and a link to use the Demo model instead." width="440">
 </p>
 
-Freefall for Mac is a menu-bar app in `app/` (Swift, macOS 14 or later). It captures the screen, streams it with your voice to the Freefall brain, and runs the brain's commands. Build it with the Command Line Tools; Xcode is not needed.
+Freefall for Mac opens a command window and stays available from the Dock and menu bar. Use ⌘N to reopen the window or ⌘, for Settings while Freefall is active. It captures the screen, streams it with your voice to the Freefall brain, and runs the brain's commands. Build it with the Command Line Tools; Xcode is not needed.
 
 ```bash
 make app                             # .venv brain + app/build/Freefall.app, ad-hoc signed

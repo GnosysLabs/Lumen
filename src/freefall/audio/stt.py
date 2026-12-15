@@ -17,13 +17,16 @@ means the service detects it.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import ipaddress
 import math
+import os
 import re
 import time
 import wave
+from pathlib import Path
 from typing import Protocol
 
 import httpx
@@ -347,6 +350,52 @@ class FakeSTT:
         secs = len(pcm) / 2 / rate
         n = max(1, min(len(words), int(secs * 3)))
         return " ".join(words[:n])
+
+
+class MacWhisper:
+    """Keyless English push-to-talk for the Mac app. No listener or temporary recording."""
+
+    name = "whisper-cli"
+    model = Path.home() / "Library/Application Support/Freefall/ggml-small.en.bin"
+
+    def __init__(self, executable: str):
+        self.executable = executable
+
+    @classmethod
+    def fallback(cls, cfg: Config) -> MacWhisper | None:
+        if (
+            os.environ.get("FREEFALL_EXIT_WITH_APP") != "1"
+            or split_spec(cfg.stt)[0] != "openai"
+            or cfg.api_key("openai")
+            or cfg.stt_language not in ("", "en")
+            or not cls.model.is_file()
+        ):
+            return None
+        for path in ("/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"):
+            if os.access(path, os.X_OK):
+                return cls(path)
+        return None
+
+    async def transcribe(self, pcm: bytes, rate: int) -> str:
+        from .sources import resample
+
+        # whisper.cpp skips very short clips. Pad short commands with silence.
+        audio = resample(pcm, rate, LOCAL_RATE)
+        wav = pcm_to_wav(audio.ljust(LOCAL_RATE * 3, b"\0"), LOCAL_RATE)
+        proc = await asyncio.create_subprocess_exec(
+            self.executable, "-m", str(self.model), "-l", "en", "-nt", "-np", "-otxt", "-of", "-", "-f", "-",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            env={"HOME": str(Path.home()), "PATH": "/usr/bin:/bin"},
+        )
+        try:
+            output, _ = await asyncio.wait_for(proc.communicate(wav), timeout=60)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        if proc.returncode:
+            raise RuntimeError("Local Whisper failed to transcribe audio")
+        return output.decode("utf-8").strip()
 
 
 def voice_stays_local(config: Config) -> bool:

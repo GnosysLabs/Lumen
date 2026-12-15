@@ -125,10 +125,10 @@ final class AppState: ObservableObject {
     @Published var mode: InputMode {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
-            if mode != oldValue, let active = session {
-                active.close()
-                session = nil
-                status = .off
+            if mode != oldValue, session != nil {
+                // A mode is negotiated at session creation. Reconnect now so a
+                // talk shortcut works without first submitting a typed task.
+                connect()
             }
         }
     }
@@ -152,7 +152,6 @@ final class AppState: ObservableObject {
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
-    @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeFreefall: Bool { didSet { defaults.set(letModelSeeFreefall, forKey: "seeFreefall") } }
     /// Drawings (Settings > General): the model may draw on screen, sees its
     /// own drawings in the frames (on by default, so it can check them), and
@@ -286,6 +285,35 @@ final class AppState: ObservableObject {
     @Published var listening = false
     @Published var live = false
     @Published var liveDetail: String?
+    @Published var liveError: String?
+    @Published var requestError: String?
+    @Published var captureError: String?
+    @Published var localDictation = false
+    @Published var settingsPane = SettingsView.Pane.general
+    @Published var historySelection: String?
+    @Published var historyQuery = ""
+    @Published var keyAccount = "OPENAI_API_KEY"
+    var hideCommandBox: () -> Void = {}
+    var liveName: String { liveProvider.lowercased().hasPrefix("gemini") ? "Gemini" : "OpenAI" }
+    var liveAccount: String { liveName == "Gemini" ? "GEMINI_API_KEY" : "OPENAI_API_KEY" }
+
+    // A separately started brain can have its own keys. Let it answer the handshake.
+    var liveNeedsKey: Bool {
+        let env = ProcessInfo.processInfo.environment
+        if liveName == "Gemini", env["GOOGLE_API_KEY"]?.isEmpty == false { return false }
+        return brain.running && !keyIsSaved(liveAccount) && env[liveAccount]?.isEmpty != false
+    }
+
+    func selectLiveProvider(_ spec: String) {
+        guard spec != liveProvider else { return }
+        endLive(notify: true)
+        wantsLive = false
+        liveProvider = LiveProviders.forApp(spec)
+        keyAccount = liveAccount
+        liveError = nil
+        brainSettingsChanged()
+    }
+
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
@@ -348,7 +376,6 @@ final class AppState: ObservableObject {
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
-        speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
@@ -369,6 +396,11 @@ final class AppState: ObservableObject {
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         tasks = HistoryStore.load()
+        for i in tasks.indices where tasks[i].state == "active" {
+            tasks[i].state = "stopped"
+            tasks[i].ended = tasks[i].started
+            tasks[i].notes.append("Freefall closed before this task finished.")
+        }
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
         // Live on, or a new company, asks again.
@@ -423,7 +455,7 @@ final class AppState: ObservableObject {
     /// safety check).
     func recipients(includeLive: Bool) -> [String] {
         Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
-                              openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
+                              openAIKey: keyIsSaved("OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal)
     }
 
@@ -448,7 +480,7 @@ final class AppState: ObservableObject {
     /// The streaming indicator line, while connected.
     var sendingText: String {
         Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
+                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal || (localDictation && !live))
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Freefall.
@@ -523,8 +555,23 @@ final class AppState: ObservableObject {
 
     private var connectionAttempt = UUID()
 
+    private func finishSession() {
+        cancelRecording()
+        endLive(notify: false)
+        if let i = TaskBook.activeIndex(session: brainSession, in: tasks) {
+            tasks[i].state = "stopped"
+            tasks[i].ended = Date()
+            tasks[i].notes.append("The connection ended before this task finished.")
+            HistoryStore.save(tasks)
+        }
+        label = .idle
+        localDictation = false
+    }
+
     /// Start the local brain if needed (and allowed), then open the session.
     func connect() {
+        if session != nil { finishSession() }
+        captureError = nil
         let attempt = UUID()
         connectionAttempt = attempt
         session?.close()
@@ -609,6 +656,9 @@ final class AppState: ObservableObject {
     }
 
     func failPending(_ why: String) {
+        cancelRecording()
+        endLive(notify: false)
+        if draft.isEmpty, let first = pendingText.first, !first.replay, forcedMode == nil { draft = first.text }
         pendingText.removeAll()
         if demo == .running {
             demo = .failed(why)
@@ -651,12 +701,15 @@ final class AppState: ObservableObject {
             self.status = .connected
             self.brainSession = created.session
             self.brainReportsVoiceLocal = created.voice_local
+            self.localDictation = created.push_to_talk_local == true && self.brain.running
             self.rememberedTaskIDs.removeAll()
             self.sendMemory()  // before any queued request, so its plan gets it
+            self.flushRecording(final: true)
             let queued = self.pendingText
             self.pendingText.removeAll()
+            if !queued.isEmpty, self.effectiveMode == .drive || self.effectiveMode == .background { self.hideCommandBox() }
             queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
-            // A reconnect keeps Live on, unless the voice now stays on this Mac.
+            // Wait for the session handshake before starting Live.
             if self.live && !self.voiceLocal && !self.voiceStaysLocal {
                 s.startLive(provider: LiveProviders.forApp(self.liveProvider))
             } else if self.live {
@@ -667,13 +720,29 @@ final class AppState: ObservableObject {
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
             guard let self, let s, self.session === s else { return }
             self.status = .unreachable(why)
+            self.brainNote = why
+            self.finishSession()
             self.failPending(why)
-            if self.live { self.endLive(notify: false) }
+            self.session = nil
+        }
+        s.events.captureError = { [weak self, weak s] why in
+            guard let self, let s, self.session === s else { return }
+            self.captureError = why
+        }
+        s.events.frame = { [weak self, weak s] _ in
+            guard let self, let s, self.session === s, self.captureError != nil else { return }
+            self.captureError = nil
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
-            self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
-            if !l.on && self.live { self.endLive(notify: false) }
+            if !l.on {
+                self.endLive(notify: false)
+                self.liveError = l.error
+                return
+            }
+            guard self.live else { s.stopLive(); return }
+            self.liveDetail = "Listening with " + self.liveName
+            self.startLiveMicrophone()
         }
         s.events.say = { [weak self] text in
             self?.demoSaid = text
@@ -685,8 +754,15 @@ final class AppState: ObservableObject {
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
             self?.commandDone(c, out)
         }
-        s.events.error = { [weak self] e in
-            if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
+        s.events.stopped = { [weak self, weak s] in
+            guard let self, let s, self.session === s else { return }
+            self.cancelRecording()
+            self.endLive(notify: false)
+        }
+        s.events.error = { [weak self, weak s] e in
+            guard let self, let s, self.session === s else { return }
+            if e.code == "insert" || e.code == "bad_event" { self.insertFinished(ok: false, dryRun: false) }
+            self.requestError = e.message
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
         s.events.log = { NSLog("Freefall: %@", $0) }
@@ -701,12 +777,16 @@ final class AppState: ObservableObject {
     func ask(_ text: String, replay: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
+        requestError = nil
         if let session, status == .connected, disclosureAccepted {
+            if effectiveMode == .drive || effectiveMode == .background { hideCommandBox() }
             session.sendText(t, replay: replay)  // also resumes input after a stop
         } else {
             // Sent once the session is up (the brain may take a few seconds to start).
             pendingText.append(PendingText(text: t, replay: replay))
+            draft = ""
             if status != .connecting { connect() }
+            return
         }
         draft = ""
     }
@@ -768,6 +848,8 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        cancelRecording()
+        endLive(notify: true)
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         session?.userStop()
     }
@@ -781,7 +863,13 @@ final class AppState: ObservableObject {
         if !on { wantsLive = false; endLive(notify: true); return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
+        liveError = nil
+        if liveNeedsKey {
+            liveError = "Add your \(liveName) API key to use Live."
+            return
+        }
         if voiceLocal || voiceStaysLocal {
+            liveError = "Turn off “Voice stays on this Mac” in Voice settings to use Live."
             wantsLive = false
             overlay.model.showError("Voice stays on this Mac: Live is off")
             return
@@ -794,22 +882,33 @@ final class AppState: ObservableObject {
             showDisclosure()
             return
         }
-        if listening { stopListening() }
+        guard !listening, !recordingEnded else { return }
+        live = true
+        liveDetail = "Connecting to " + liveName
+        if let session, status == .connected {
+            session.startLive(provider: LiveProviders.forApp(liveProvider))
+        } else if status != .connecting { connect() }
+    }
+
+    // Open the microphone only after live.state confirms the provider is ready.
+    private func startLiveMicrophone() {
+        guard !mic.running else { return }
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self, self.live else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
+        mic.onChunk = { [weak self, weak session] c in
+            DispatchQueue.main.async {
+                guard let self, self.live, let session, self.session === session else { return }
+                self.audioSeq &+= 1
+                session.sendAudio(c, seq: self.audioSeq)
+            }
         }
         mic.deviceID = chosenMicrophone
-        do { try mic.start() } catch {
-            overlay.model.showError("Microphone unavailable")
-            return
+        do {
+            try mic.start()
+            if effectiveMode == .drive || effectiveMode == .background { hideCommandBox() }
+        } catch {
+            endLive(notify: true)
+            liveError = "Microphone unavailable. Check access in Privacy settings."
         }
-        live = true
-        liveDetail = "Starting"
-        if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
-        overlay.model.set(state: .listening)
     }
 
     func endLive(notify: Bool) {
@@ -822,18 +921,59 @@ final class AppState: ObservableObject {
         overlay.model.set(state: .idle)
     }
 
-    /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
+    // Retain the start of a push-to-talk utterance while the socket connects.
+    // Bind callbacks to one recording so a late chunk never joins the next one.
+    private var recording = UUID()
+    private var recordingBuffer: [Data] = []
+    private var recordingEnded = false
+    private var sentAudio = false
+    private var releasePointer: CGPoint?
+
+    private func cancelRecording() {
+        recording = UUID()
+        if listening { mic.stop() }
+        listening = false
+        recordingEnded = false
+        sentAudio = false
+        recordingBuffer.removeAll()
+        releasePointer = nil
+    }
+
+    private func flushRecording(final: Bool = false) {
+        guard let session, status == .connected, listening || recordingEnded else { return }
+        for c in recordingBuffer {
+            sentAudio = true
+            audioSeq &+= 1
+            session.sendAudio(c, seq: audioSeq)
+        }
+        recordingBuffer.removeAll(keepingCapacity: true)
+        if recordingEnded, final {
+            if sentAudio { session.endAudio(at: releasePointer) } else { requestError = "No audio received. Try holding the talk keys longer." }
+            cancelRecording()
+        }
+    }
+
     func startListening() {
-        session?.stopSpeaking()  // the talk shortcut silences Freefall at once
-        guard !listening, !live else { return }
+        session?.stopSpeaking()
+        guard !listening, !recordingEnded, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
-        if session == nil || status != .connected { connect() }
+        requestError = nil
+        if status != .connecting && (session == nil || status != .connected) { connect() }
+        guard status == .connecting || status == .connected else { return }
         session?.resumeInput()
+        let token = recording
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
-        mic.onChunk = { [weak self] c in
-            guard let self else { return }
-            self.audioSeq &+= 1
-            self.session?.sendAudio(c, seq: self.audioSeq)
+        mic.onChunk = { [weak self] chunk in
+            DispatchQueue.main.async {
+                guard let self, self.recording == token else { return }
+                if self.recordingBuffer.count >= 3000 {
+                    self.cancelRecording()
+                    self.requestError = "Connection timed out. Try again."
+                    return
+                }
+                self.recordingBuffer.append(chunk)
+                self.flushRecording()
+            }
         }
         mic.deviceID = chosenMicrophone
         do {
@@ -841,16 +981,22 @@ final class AppState: ObservableObject {
             listening = true
             overlay.model.set(state: .listening)
         } catch {
+            cancelRecording()
+            requestError = "Microphone unavailable. Check access in Privacy settings."
             overlay.model.showError("Microphone unavailable")
         }
     }
 
     func stopListening() {
         guard listening, !live else { return }
+        releasePointer = Displays.pointer
         mic.stop()
+        recordingEnded = true
         listening = false
-        session?.endAudio()
+        if effectiveMode == .drive || effectiveMode == .background { hideCommandBox() }
         overlay.model.set(state: .thinking)
+        // MicStreamer.stop flushes its final partial chunk onto the main queue.
+        DispatchQueue.main.async { [weak self] in self?.flushRecording(final: true) }
     }
 
     // MARK: - Companion: microphone, answer, memory
@@ -883,7 +1029,7 @@ final class AppState: ObservableObject {
             answerNote = "Not connected to the brain."
             return
         }
-        NSApp.deactivate()
+        hideCommandBox()
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, self.session === session else { return }
             self.insertPending = session.insertAnswer(answer)
@@ -937,6 +1083,14 @@ final class AppState: ObservableObject {
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
         var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
+        if !out.ok {
+            switch out.error {
+            case "stale_target": s.text = "Target changed. Skipped for safety."
+            case "no_target_app": s.text = "Couldn’t find the target app."
+            case "no_frame_mapping": s.text = "Waiting for a screen image."
+            default: s.text = out.localNote ?? out.error ?? "Step failed"
+            }
+        }
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
         TaskBook.record(s, session: brainSession, in: &tasks)
     }

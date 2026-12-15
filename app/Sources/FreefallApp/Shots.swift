@@ -27,9 +27,23 @@ enum Shots {
             app.appearance = NSAppearance(named: argv[i + 1] == "dark" ? .darkAqua : .aqua)
         }
         let state = sample()
+        if name == "command" || name == "models" {
+            state.provider = ChatGPTPlan.providerName
+            state.model = "default"
+            state.chatgptSignIn = .chatgpt
+            state.keyIsSaved = { _ in false }
+            state.label = .idle
+            state.driveConsent = true
+            state.mode = .drive
+            state.localDictation = true
+            state.liveError = "Requires a separate Gemini API key"
+            state.tasks.removeFirst()
+            state.settingsPane = .models
+            state.keyAccount = state.liveAccount
+        }
         let w: NSWindow
         switch name {
-        case "popover", "popover-demo":
+        case "popover", "popover-demo", "command":
             if name == "popover-demo" {  // the Demo model with a Codex CLI signed in
                 state.provider = "Demo"
                 state.model = "demo"
@@ -55,11 +69,18 @@ enum Shots {
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
         default:
-            w = AppWindows.make(name, state: state)
+            w = AppWindows.make(name == "models" ? "settings" : name, state: state)
         }
         w.level = .floating
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        w.center()
+        if let i = argv.firstIndex(of: "--png"), i + 1 < argv.count {
+            let url = URL(fileURLWithPath: argv[i + 1])
+            w.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                SelfTest.png(w, to: url)
+                exit(FileManager.default.fileExists(atPath: url.path) ? 0 : 1)
+            }
+        } else { w.center() }
         w.orderFrontRegardless()
         keep.append(w)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {

@@ -375,6 +375,7 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var decider: String?
     /// The brain's speech-to-text runs on this Mac (whisper-local). Absent from older brains.
     public var voice_local: Bool?
+    public var push_to_talk_local: Bool?
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {

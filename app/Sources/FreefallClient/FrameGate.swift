@@ -12,6 +12,9 @@ import Foundation
 /// verified on a frame from before the action until something else moved.
 public struct FrameGate {
     public static let cols = 256, rows = 160
+    // Keep disjoint changes separate for the local click check. The wire still
+    // gets one bounding rect. Each bit represents an 8 × 8 block of samples.
+    public private(set) var changedTiles: [CGRect]?
     public var threshold: Int
     public private(set) var last: [UInt8]?
 
@@ -36,13 +39,16 @@ public struct FrameGate {
     /// Feed a grid; returns nil when unchanged, else the changed rect
     /// `[x, y, w, h]` in a `width` x `height` frame.
     public mutating func feed(_ grid: [UInt8], width: Int, height: Int) -> [Int]? {
+        changedTiles = nil
         guard let prev = last, prev.count == grid.count else {
             last = grid
             return [0, 0, width, height]
         }
+        var rows = [UInt32](repeating: 0, count: Self.rows / 8)
         var minC = Int.max, minR = Int.max, maxC = -1, maxR = -1
         for i in 0..<grid.count where abs(Int(grid[i]) - Int(prev[i])) > threshold {
             let r = i / Self.cols, c = i % Self.cols
+            rows[r / 8] |= 1 << (c / 8)
             minC = min(minC, c); maxC = max(maxC, c); minR = min(minR, r); maxR = max(maxR, r)
         }
         guard maxC >= 0 else { return nil }
@@ -50,9 +56,19 @@ public struct FrameGate {
         // updates can accumulate instead of disappearing into heartbeats.
         last = grid
         let cw = Double(width) / Double(Self.cols), rh = Double(height) / Double(Self.rows)
+        var tiles: [CGRect] = []
+        for (r, bits) in rows.enumerated() where bits != 0 {
+            var remaining = bits
+            while remaining != 0 {
+                let c = remaining.trailingZeroBitCount
+                tiles.append(CGRect(x: Double(c * 8) * cw, y: Double(r * 8) * rh, width: cw * 8, height: rh * 8))
+                remaining &= remaining - 1
+            }
+        }
+        changedTiles = tiles
         let x = Int(Double(minC) * cw), y = Int(Double(minR) * rh)
         return [x, y, Int(Double(maxC + 1) * cw) - x, Int(Double(maxR + 1) * rh) - y]
     }
 
-    public mutating func reset() { last = nil }
+    public mutating func reset() { last = nil; changedTiles = nil }
 }
