@@ -174,7 +174,7 @@ struct PopoverView: View {
                 }.buttonStyle(.plain).help("Choose a model")
                 Spacer(minLength: 2)
                 if !state.live {
-                    Text(state.listening ? "Tap to finish" : "Hold").font(T.caption).foregroundStyle(OB.ink2)
+                    Text(state.handsFree ? "Mic on" : state.listening ? "Tap to finish" : "Hold").font(T.caption).foregroundStyle(OB.ink2)
                     if !state.listening { Keycap(text: state.companion.talk.display) }
                 }
                 Button { state.listening ? state.stopListening() : state.startListening() } label: {
@@ -229,19 +229,28 @@ struct PopoverView: View {
     var whisperRow: some View {
         let direct = state.speechInput == .whisper
         let ready = state.voiceStaysLocal && state.brain.running && (!direct || state.localDictation)
+        let hint = !ready ? (state.status == .connecting ? "Connecting…" : "Check local transcription settings.") :
+            state.transcribing ? "Transcribing on this Mac…" :
+            state.current != nil ? "Waiting for this task to finish." :
+            state.hearingSpeech ? "Hearing speech… Pause to send." :
+            state.handsFree ? "Listening for requests. Esc twice turns off the mic." :
+            direct ? "Acts on nearby speech after a pause. No wake word." : "Hold \(state.companion.talk.display) to talk."
         return HStack(spacing: 10) {
-            Image(systemName: state.listening ? "waveform.circle.fill" : "waveform")
-                .font(.system(size: 16, weight: .semibold)).foregroundStyle(OB.accentText)
+            Image(systemName: "waveform").font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(state.hearingSpeech ? OB.ok : OB.accentText)
                 .frame(width: 32, height: 32).background(P.canopySoft, in: RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 3) {
-                Text(direct ? "Whisper on this Mac" : "Whisper server").font(T.headline)
-                Text(state.listening ? "Listening… Release the keys or click Stop." :
-                     ready ? "Hold \(state.companion.talk.display) or click the mic to talk." :
-                     state.status == .connecting ? "Connecting…" : "Check local transcription settings.")
-                    .font(T.callout).foregroundStyle(OB.ink2)
+                Text(direct ? "Hands-free · Whisper" : "Whisper server").font(T.headline)
+                Text(hint).font(T.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Button("Voice") { settings(.voice) }.buttonStyle(SecondaryButton())
+            Spacer(minLength: 2)
+            if direct && ready {
+                Toggle("", isOn: Binding(get: { state.handsFree }, set: state.setHandsFree))
+                    .labelsHidden().toggleStyle(.switch).accessibilityLabel("Hands-free Whisper")
+                    .disabled(state.listening && !state.handsFree)
+            } else {
+                Button("Voice") { settings(.voice) }.buttonStyle(SecondaryButton())
+            }
         }
         .padding(12).background(OB.card, in: RoundedRectangle(cornerRadius: 13))
     }

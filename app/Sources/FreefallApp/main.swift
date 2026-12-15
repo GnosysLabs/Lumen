@@ -212,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         refreshIndicator()  // the tooltip names the chosen talk shortcut
         let h = Hotkey(id: 1, keyCode: UInt32(talk.keyCode), modifiers: talk.carbonModifiers,
                        down: { [weak self] in self?.state.startListening() },
-                       up: { [weak self] in self?.state.stopListening() })
+                       up: { [weak self] in if self?.state.handsFree == false { self?.state.stopListening() } })
         if h.registered { hotkey = h } else { taken.append(talk.display) }
         if let stop = state.companion.stop {
             let s = Hotkey(id: 2, keyCode: UInt32(stop.keyCode), modifiers: stop.carbonModifiers,
@@ -257,7 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if state.status == .connected {
             item.length = NSStatusItem.variableLength
             b.imagePosition = .imageLeading
-            b.title = " " + state.menuBarTitle
+            b.title = state.handsFree ? " Mic on • " + state.menuBarTitle : " " + state.menuBarTitle
             b.toolTip = "\(state.sendingText). Hold \(state.companion.talk.display) to talk."
             b.setAccessibilityLabel("Freefall\(word). \(state.sendingText)")
         } else {
@@ -283,6 +283,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func statusMenu() -> NSMenu {
         let m = NSMenu()
         m.autoenablesItems = false
+        if state.handsFree {
+            let off = NSMenuItem(title: "Turn off hands-free", action: #selector(stopHandsFree), keyEquivalent: "")
+            off.target = self
+            m.addItem(off)
+            m.addItem(.separator())
+        }
         if let u = updates {
             let check = NSMenuItem(title: u.menuTitle, action: #selector(UpdateController.menuAction), keyEquivalent: "")
             check.target = u
@@ -302,6 +308,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         m.addItem(withTitle: "Quit Freefall", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return m
     }
+
+    @objc func stopHandsFree() { state.setHandsFree(false) }
 
     @objc func openSettingsWindow() { show("settings") }
 

@@ -374,6 +374,11 @@ struct SettingsView: View {
                     Text("Automatic").tag(AppState.SpeechInput.automatic)
                 }
                 if state.speechInput == .whisper {
+                    Toggle("Hands-free · listen for commands after each pause",
+                           isOn: Binding(get: { state.handsFree }, set: state.setHandsFree))
+                        .disabled(!state.localDictation || (state.listening && !state.handsFree))
+                    Text("No wake word. Nearby speech can trigger actions. Press Esc twice to turn off the microphone.")
+                        .font(T.callout).foregroundStyle(OB.ink2)
                     Label(AppState.whisperInstalled
                           ? "English audio stays on this Mac. Whisper sends the transcript to your selected planner. No server or API key needed."
                           : "Install whisper-cli and put ggml-small.en.bin in ~/Library/Application Support/Freefall/.",

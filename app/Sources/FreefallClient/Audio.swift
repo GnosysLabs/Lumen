@@ -183,3 +183,47 @@ public final class MicStreamer {
         for c in chunker.push(samples) { onChunk?(c) }
     }
 }
+
+/// Segments MicStreamer's 40 ms mono PCM chunks locally. Never forwards a
+/// continuous stream or splits a long recording into unintended commands.
+public struct HandsFreeDetector {
+    public enum Result { case waiting, phrase(Data), tooLong }
+    private var lead: [Data] = []
+    private var audio = Data()
+    private var loud = 0
+    private var quiet = 0
+    private var noise = 0.001
+    public var hearingSpeech: Bool { !audio.isEmpty }
+
+    public init() {}
+
+    public mutating func feed(_ chunk: Data) -> Result {
+        let rms = chunk.withUnsafeBytes { bytes -> Double in
+            let samples = bytes.bindMemory(to: Int16.self)
+            var power = 0.0
+            for sample in samples {
+                let value = Double(sample) / 32768
+                power += value * value
+            }
+            return sqrt(power / Double(max(1, samples.count)))
+        }
+        let voiced = rms > max(0.004, noise * (hearingSpeech ? 2 : 3))
+        if !hearingSpeech {
+            if !voiced { noise = 0.95 * noise + 0.05 * rms }
+            lead.append(chunk)
+            if lead.count > 10 { lead.removeFirst() }
+            loud = voiced ? loud + 1 : max(0, loud - 1)
+            guard loud >= 3 else { return .waiting }
+            for part in lead { audio.append(part) }
+            lead.removeAll()
+            return .waiting
+        }
+        audio.append(chunk)
+        if voiced { loud += 1 }
+        quiet = voiced ? 0 : quiet + 1
+        guard quiet >= 20 || audio.count >= 48_000 * 30 else { return .waiting }
+        defer { audio = Data(); loud = 0; quiet = 0 }
+        guard quiet >= 20 else { return .tooLong }
+        return loud >= 5 ? .phrase(audio) : .waiting
+    }
+}

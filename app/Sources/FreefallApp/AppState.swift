@@ -291,6 +291,11 @@ final class AppState: ObservableObject {
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
     @Published var listening = false
+    @Published private(set) var handsFree = false
+    @Published private(set) var transcribing = false
+    @Published private(set) var hearingSpeech = false
+    private var detector = HandsFreeDetector()
+    private var resumeAfter = 0.0
     @Published var live = false
     @Published var liveDetail: String?
     @Published var liveError: String?
@@ -767,7 +772,11 @@ final class AppState: ObservableObject {
             self?.demoSaid = text
             self?.showAnswer(text)
         }
-        s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
+        s.events.label = { [weak self] l in
+            guard let self else { return }
+            self.label = BuddyState(label: l.label)
+            if self.handsFree && self.label == .paused { self.cancelRecording() }
+        }
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
@@ -781,6 +790,7 @@ final class AppState: ObservableObject {
         s.events.error = { [weak self, weak s] e in
             guard let self, let s, self.session === s else { return }
             if e.code == "insert" || e.code == "bad_event" { self.insertFinished(ok: false, dryRun: false) }
+            self.transcribing = false
             self.requestError = e.message
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
@@ -951,6 +961,11 @@ final class AppState: ObservableObject {
     private func cancelRecording() {
         recording = UUID()
         if listening { mic.stop() }
+        handsFree = false
+        transcribing = false
+        hearingSpeech = false
+        detector = HandsFreeDetector()
+        overlay.model.setMicLevel(0)
         listening = false
         recordingEnded = false
         sentAudio = false
@@ -978,7 +993,64 @@ final class AppState: ObservableObject {
         }
     }
 
-    func startListening() {
+    func setHandsFree(_ on: Bool) {
+        if on {
+            guard speechInput == .whisper, localDictation, voiceStaysLocal, brain.running,
+                  status == .connected, !listening, !live else {
+                requestError = "Wait for local Whisper to connect, then try again."
+                return
+            }
+            startListening(continuous: true)
+        } else if handsFree {
+            let pending = transcribing
+            cancelRecording()
+            if pending { session?.userStop() }
+            if current == nil { overlay.model.set(state: .idle) }
+        }
+    }
+
+    // Only completed phrases reach the app's own local Whisper. Discard
+    // silence, audio during tasks and our own spoken replies on the Mac.
+    private func hearHandsFree(_ c: Data) {
+        guard let session, status == .connected, brain.running, localDictation, voiceStaysLocal,
+              disclosureAccepted, speechInput == .whisper else { cancelRecording(); return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if transcribing || current != nil || session.speaker?.isSpeaking == true || testVoice?.isSpeaking == true {
+            resumeAfter = now + 0.35
+            if hearingSpeech { hearingSpeech = false }
+            detector = HandsFreeDetector()
+            return
+        }
+        guard now >= resumeAfter else { return }
+        let result = detector.feed(c)
+        if detector.hearingSpeech != hearingSpeech {
+            hearingSpeech = detector.hearingSpeech
+            if hearingSpeech {
+                requestError = nil
+                overlay.model.set(state: .listening)
+            }
+        }
+        switch result {
+        case .waiting: break
+        case .tooLong:
+            cancelRecording()
+            requestError = "Hands-free paused after 30 seconds of continuous audio. Try a quieter microphone."
+            overlay.model.showError("Continuous audio. Mic turned off.")
+        case .phrase(let audio):
+            transcribing = true
+            let point = Displays.pointer
+            if effectiveMode == .drive || effectiveMode == .background { hideCommandBox() }
+            overlay.model.set(state: .thinking, text: "Transcribing…")
+            // Keep each packet within the existing 40 ms wire format.
+            for offset in stride(from: 0, to: audio.count, by: 1920) {
+                audioSeq &+= 1
+                session.sendAudio(audio.subdata(in: offset..<min(offset + 1920, audio.count)), seq: audioSeq)
+            }
+            session.endAudio(at: point)
+        }
+    }
+
+    func startListening(continuous: Bool = false) {
         session?.stopSpeaking()
         guard !listening, !recordingEnded, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
@@ -991,11 +1063,20 @@ final class AppState: ObservableObject {
             overlay.model.showError("Whisper is missing")
             return
         }
+        if MicStreamer.permission == .denied || MicStreamer.permission == .restricted {
+            requestError = "Allow microphone access in Settings → Privacy."
+            overlay.model.showError("Microphone access is off")
+            return
+        }
         let token = recording
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
         mic.onChunk = { [weak self] chunk in
             DispatchQueue.main.async {
                 guard let self, self.recording == token else { return }
+                if self.handsFree {
+                    self.hearHandsFree(chunk)
+                    return
+                }
                 if self.recordingBuffer.count >= 3000 {
                     self.cancelRecording()
                     self.requestError = "Connection timed out. Try again."
@@ -1008,6 +1089,7 @@ final class AppState: ObservableObject {
         mic.deviceID = chosenMicrophone
         do {
             try mic.start()
+            handsFree = continuous
             listening = true
             overlay.model.set(state: .listening)
         } catch {
@@ -1019,6 +1101,7 @@ final class AppState: ObservableObject {
 
     func stopListening() {
         guard listening, !live else { return }
+        if handsFree { setHandsFree(false); return }
         releasePointer = Displays.pointer
         mic.stop()
         recordingEnded = true
@@ -1101,6 +1184,7 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
+        if handsFree && t.state == "active" { transcribing = false }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
