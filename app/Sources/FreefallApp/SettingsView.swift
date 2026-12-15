@@ -368,25 +368,29 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {
-                if state.localDictation {
-                    Label("Push-to-talk uses English Whisper on this Mac. Only the transcript goes to the planner.", systemImage: "waveform")
+                Picker("Transcription", selection: Binding(get: { state.speechInput }, set: state.setSpeechInput)) {
+                    Text("Whisper on this Mac").tag(AppState.SpeechInput.whisper)
+                    Text("Whisper server").tag(AppState.SpeechInput.server)
+                    Text("Automatic").tag(AppState.SpeechInput.automatic)
+                }
+                if state.speechInput == .whisper {
+                    Label(AppState.whisperInstalled
+                          ? "English audio stays on this Mac. Whisper sends the transcript to your selected planner. No server or API key needed."
+                          : "Install whisper-cli and put ggml-small.en.bin in ~/Library/Application Support/Freefall/.",
+                          systemImage: AppState.whisperInstalled ? "checkmark.circle.fill" : "exclamationmark.triangle")
+                        .font(T.callout).foregroundStyle(OB.ink2)
+                } else {
+                    Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
+                        state.voiceLanguage = code
+                        state.brainSettingsChanged()
+                    })) {
+                        ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
+                    }
+                    Text(state.speechInput == .server
+                         ? "Requires a running Whisper server at \(BrainLaunch.Voice.localURL). Audio stays local and Live is disabled."
+                         : "Uses the configured transcription provider. English falls back to local Whisper when the OpenAI key is missing. Live requires its own key.")
                         .font(T.callout).foregroundStyle(OB.ink2)
                 }
-                Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Voice stays on this Mac (Whisper server)")
-                        Text("Requires a running Whisper server at \(BrainLaunch.Voice.localURL). Keeps audio local and disables Live. The transcript goes to your selected model.")
-                            .font(T.callout).foregroundStyle(P.ink2)
-                    }
-                }
-                Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
-                    state.voiceLanguage = code
-                    state.brainSettingsChanged()
-                })) {
-                    ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
-                }
-                Text("The built-in Whisper fallback understands English. Other languages require a configured transcription provider.")
-                    .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Spoken replies")) {
                 Toggle(isOn: $state.voiceOn) {

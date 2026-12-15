@@ -205,8 +205,16 @@ final class AppState: ObservableObject {
     var brainHealth: (Bool) -> Void = { _ in }
     /// The popover's "Download…" on the update note (set by the app delegate).
     var openUpdate: () -> Void = {}
-    /// "Voice stays on this Mac": speech-to-text on a local Whisper server (README: Voice that stays on your Mac).
-    @Published var voiceLocal: Bool { didSet { defaults.set(voiceLocal, forKey: "voiceLocal") } }
+    enum SpeechInput: String { case whisper, server, automatic }
+    @Published var speechInput: SpeechInput {
+        didSet { defaults.set(speechInput.rawValue, forKey: "speechInput") }
+    }
+    var voiceLocal: Bool { speechInput != .automatic }
+    static var whisperInstalled: Bool {
+        let fm = FileManager.default
+        return ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"].contains(where: fm.isExecutableFile)
+            && fm.fileExists(atPath: BrainProcess.installURL.deletingLastPathComponent().appendingPathComponent("ggml-small.en.bin").path)
+    }
     /// Spoken language, ISO 639-1 ("" = detect).
     @Published var voiceLanguage: String { didSet { defaults.set(voiceLanguage, forKey: "voiceLanguage") } }
     /// How much pointer motion counts as "you took control" in Drive and Dry-run.
@@ -387,7 +395,8 @@ final class AppState: ObservableObject {
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
-        voiceLocal = d.bool(forKey: "voiceLocal")
+        speechInput = d.string(forKey: "speechInput").flatMap(SpeechInput.init(rawValue:))
+            ?? (d.bool(forKey: "voiceLocal") ? .server : .automatic)
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
@@ -429,7 +438,10 @@ final class AppState: ObservableObject {
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage).serveArguments }
+    var brainArguments: [String] {
+        if speechInput == .whisper { return ["--stt", "whisper-cli", "--stt-language", "en"] }
+        return BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage).serveArguments
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -440,12 +452,20 @@ final class AppState: ObservableObject {
     /// company from the recipients. The setting alone never counts.
     var voiceStaysLocal: Bool { BrainLaunch.Voice.staysLocal(brainReported: brainReportsVoiceLocal) }
 
-    /// "Voice stays on this Mac" turned on or off: Live streams the microphone
-    /// to its model, so turning it on ends Live; then restart our brain.
-    func setVoiceLocal(_ on: Bool) {
-        voiceLocal = on
-        if on && live { endLive(notify: true) }
+    func setSpeechInput(_ input: SpeechInput) {
+        guard input != speechInput else { return }
+        speechInput = input
+        liveError = nil
+        requestError = nil
+        if voiceLocal {
+            wantsLive = false
+            endLive(notify: true)
+        }
         brainSettingsChanged()
+    }
+
+    func setVoiceLocal(_ on: Bool) {
+        setSpeechInput(on ? (Self.whisperInstalled ? .whisper : .server) : .automatic)
     }
 
     // MARK: - What leaves the Mac
@@ -628,10 +648,9 @@ final class AppState: ObservableObject {
         case .reconnect:
             connect()  // re-apply the effective mode (Demo = dry run)
         case .restart:
-            DispatchQueue.global().async { [self] in
-                brain.stop()
-                DispatchQueue.main.async { self.connect() }
-            }
+            // Close the old session synchronously. BrainProcess.ensure compares
+            // provider, speech arguments and key fingerprint on its serial queue.
+            connect()
         }
     }
 
@@ -869,7 +888,7 @@ final class AppState: ObservableObject {
             return
         }
         if voiceLocal || voiceStaysLocal {
-            liveError = "Turn off “Voice stays on this Mac” in Voice settings to use Live."
+            liveError = "Select Automatic in Voice settings to use Live."
             wantsLive = false
             overlay.model.showError("Voice stays on this Mac: Live is off")
             return
@@ -941,6 +960,12 @@ final class AppState: ObservableObject {
 
     private func flushRecording(final: Bool = false) {
         guard let session, status == .connected, listening || recordingEnded else { return }
+        if voiceLocal && (!brain.running || !voiceStaysLocal || (speechInput == .whisper && !localDictation)) {
+            cancelRecording()
+            requestError = "Local Whisper is unavailable. Check the voice settings. No audio was sent."
+            overlay.model.showError("Local Whisper unavailable")
+            return
+        }
         for c in recordingBuffer {
             sentAudio = true
             audioSeq &+= 1
@@ -961,6 +986,11 @@ final class AppState: ObservableObject {
         if status != .connecting && (session == nil || status != .connected) { connect() }
         guard status == .connecting || status == .connected else { return }
         session?.resumeInput()
+        if speechInput == .whisper && !Self.whisperInstalled {
+            requestError = "Whisper needs whisper-cli and the English model. Check Voice settings."
+            overlay.model.showError("Whisper is missing")
+            return
+        }
         let token = recording
         mic.onLevel = { [weak self] lv in DispatchQueue.main.async { self?.overlay.model.setMicLevel(lv) } }
         mic.onChunk = { [weak self] chunk in

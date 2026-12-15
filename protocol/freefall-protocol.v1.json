@@ -326,8 +326,8 @@
         "brain": {"type": "string"},
         "provider": {"type": ["string", "null"]},
         "decider": {"type": ["string", "null"]},
-        "push_to_talk_local": {"type": "boolean", "description": "Push-to-talk uses local Whisper. Live still requires a separate provider."},
-        "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"}
+        "push_to_talk_local": {"type": "boolean", "description": "Push-to-talk uses the installed whisper-cli model on the server host."},
+        "voice_local": {"type": "boolean", "description": "Explicit local Whisper mode (whisper-cli or whisper-local); Live is refused"}
       },
       "examples": [{"session": "s_1", "brain": "freefall/0.2", "provider": "fake:demo", "decider": "local", "voice_local": false}]
     },

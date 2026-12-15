@@ -71,6 +71,7 @@ def _key_vendor(spec: str) -> str | None:
         "vllm",
         "openai-compatible",
         "whisper-local",
+        "whisper-cli",
         "chatgpt",
         "codex",
     }:
@@ -475,12 +476,16 @@ LOCAL_STT_START = (
 
 def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
     """(status line, fix or None) for speech-to-text. Sends no audio."""
-    from .audio.stt import LOCAL_VENDOR, language_name, probe_local
+    from .audio.stt import LOCAL_VENDOR, MacWhisper, language_name, probe_local
 
     vendor, _ = split_spec(cfg.stt)
     lang = f", language {language_name(cfg.stt_language)}" if cfg.stt_language else ", language auto"
     if vendor == "fake":
         return f"{cfg.stt} (scripted, no audio is sent anywhere){lang}", None
+    if vendor == MacWhisper.name:
+        if not MacWhisper.installed():
+            return "Local Whisper unavailable", "Install whisper-cli and the English model (see README)."
+        return "Whisper on this Mac, English, no server or API key", None
     if vendor != LOCAL_VENDOR:
         where = "sent to " + (cfg.base_url(vendor) or vendor)
         key = _key_vendor(cfg.stt)
@@ -1207,6 +1212,9 @@ def serve_notes(cfg: Config) -> list[str]:
         notes.append(f"model {cfg.provider} uses {src}, {where}")
     from .audio.stt import LOCAL_VENDOR, LocalURLError, language_name, loopback_url
 
+    if split_spec(cfg.stt)[0] == "whisper-cli":
+        line, fix = voice_check(cfg)
+        notes.append(line if not fix else f"{line}. {fix}")
     if split_spec(cfg.stt)[0] == LOCAL_VENDOR:
         try:
             notes.append(

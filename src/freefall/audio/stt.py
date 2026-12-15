@@ -3,6 +3,7 @@
   openai:<model>          OpenAI /v1/audio/transcriptions (e.g. gpt-4o-mini-transcribe)
   groq:<model>            any OpenAI-compatible transcription endpoint via base_urls
   gemini:<model>          Google Gemini generateContent with inline WAV audio
+  whisper-cli             English Whisper on this Mac (no server, key or network)
   whisper-local[:<model>] a Whisper server on this Mac (whisper.cpp or faster-whisper),
                           loopback only: the audio never leaves the machine (README: Voice that stays on your Mac)
   openai-compatible:<model> a local or self-hosted server; the key is optional
@@ -368,8 +369,13 @@ class MacWhisper:
             or split_spec(cfg.stt)[0] != "openai"
             or cfg.api_key("openai")
             or cfg.stt_language not in ("", "en")
-            or not cls.model.is_file()
         ):
+            return None
+        return cls.installed()
+
+    @classmethod
+    def installed(cls) -> MacWhisper | None:
+        if not cls.model.is_file():
             return None
         for path in ("/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"):
             if os.access(path, os.X_OK):
@@ -399,9 +405,8 @@ class MacWhisper:
 
 
 def voice_stays_local(config: Config) -> bool:
-    """True when speech-to-text is the loopback Whisper server ("Voice stays
-    on this Mac"). Live mode, which streams the mic to its model, is refused then."""
-    return split_spec(config.stt)[0] == LOCAL_VENDOR
+    """Explicit local transcription modes also refuse cloud Live audio."""
+    return split_spec(config.stt)[0] in {LOCAL_VENDOR, MacWhisper.name}
 
 
 def make_stt(spec: str, config: Config) -> STT:
@@ -409,6 +414,13 @@ def make_stt(spec: str, config: Config) -> STT:
     language = getattr(config, "stt_language", "")
     if vendor == "fake":
         return FakeSTT(model)
+    if vendor == MacWhisper.name:
+        stt = MacWhisper.installed()
+        if stt is None:
+            raise RuntimeError("Install whisper-cli and the English Whisper model on this Mac")
+        if language not in ("", "en"):
+            raise ValueError("This whisper-cli model supports English only")
+        return stt
     if vendor == LOCAL_VENDOR:
         return LocalWhisper(model, config.base_url_unchecked(LOCAL_VENDOR), language)
     if vendor in {"openai", "groq", "openai-compatible"}:

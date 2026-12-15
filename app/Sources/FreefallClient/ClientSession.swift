@@ -213,8 +213,11 @@ public final class ClientSession {
             self.voice.play(m.payload)
         }
         connection.onClose = { [weak self] why in
-            self?.events.disconnected(why)
-            self?.close()
+            // The delegate can release the session's last owner. Unregister
+            // the event tap first, while this session is still alive.
+            guard let self else { return }
+            self.close()
+            self.events.disconnected(why)
         }
         // Connect only after the takeover tap is installed in drive mode.
         if config.inputTap || config.mode == .drive {
@@ -256,6 +259,7 @@ public final class ClientSession {
 
     public func close() {
         stopped = true
+        connection.onMedia = nil
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil

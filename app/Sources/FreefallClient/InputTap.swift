@@ -18,7 +18,28 @@ public final class UserInputTap {
     var tap: CFMachPort?
     var source: CFRunLoopSource?
 
+    // A queued Quartz event can outlive the session. Pass an opaque number
+    // through userInfo instead of a pointer to a potentially released object.
+    private static let lock = NSLock()
+    private static var nextID: UInt = 0
+    private static let owners = NSMapTable<NSNumber, UserInputTap>.strongToWeakObjects()
+    private var registration: UInt?
+
     public init(clock: SessionClock) { self.clock = clock }
+    deinit { stop() }
+
+    func register() -> UInt {
+        Self.lock.withLock {
+            Self.nextID += 1
+            registration = Self.nextID
+            Self.owners.setObject(self, forKey: NSNumber(value: Self.nextID))
+            return Self.nextID
+        }
+    }
+
+    static func owner(_ id: UInt) -> UserInputTap? {
+        lock.withLock { owners.object(forKey: NSNumber(value: id)) }
+    }
 
     public static let mask: CGEventMask = {
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown,
@@ -67,10 +88,12 @@ public final class UserInputTap {
     /// returns false (and sets `error`) when the system refuses.
     @discardableResult
     public func start() -> Bool {
-        let ref = Unmanaged.passUnretained(self).toOpaque()
+        if tap != nil { return true }
+        let ref = UnsafeMutableRawPointer(bitPattern: register())
         let cb: CGEventTapCallBack = { _, type, event, refcon in
-            guard let refcon else { return Unmanaged.passUnretained(event) }
-            let me = Unmanaged<UserInputTap>.fromOpaque(refcon).takeUnretainedValue()
+            guard let refcon, let me = UserInputTap.owner(UInt(bitPattern: refcon)) else {
+                return Unmanaged.passUnretained(event)
+            }
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                 if let t = me.tap { CGEvent.tapEnable(tap: t, enable: true) }
             } else if let o = UserInputTap.observe(type, event, time: me.clock.now()) {
@@ -81,6 +104,7 @@ public final class UserInputTap {
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
                                         eventsOfInterest: Self.mask, callback: cb, userInfo: ref)
         else {
+            stop()
             error = "cannot create the input tap (grant Accessibility or Input Monitoring)"
             return false
         }
@@ -92,7 +116,14 @@ public final class UserInputTap {
     }
 
     public func stop() {
-        if let t = tap { CGEvent.tapEnable(tap: t, enable: false) }
+        if let id = registration {
+            Self.lock.withLock { Self.owners.removeObject(forKey: NSNumber(value: id)) }
+            registration = nil
+        }
+        if let t = tap {
+            CGEvent.tapEnable(tap: t, enable: false)
+            CFMachPortInvalidate(t)
+        }
         if let s = source { CFRunLoopRemoveSource(CFRunLoopGetMain(), s, .commonModes) }
         tap = nil
         source = nil

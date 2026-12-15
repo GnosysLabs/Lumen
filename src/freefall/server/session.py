@@ -153,7 +153,7 @@ class Session:
         self.ws = ws
         self.local = ws is None
         self.cfg = cfg
-        self.mac_whisper = MacWhisper.fallback(cfg)
+        self.mac_whisper = MacWhisper.installed() if split_spec(cfg.stt)[0] == MacWhisper.name else MacWhisper.fallback(cfg)
         self.id = "s_" + uuid.uuid4().hex
         self.clock = SessionClock()
         self.ring = FrameRing(cfg.ring_size)
@@ -432,7 +432,11 @@ class Session:
             )
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
-            await self.emit("error", code="audio", message="Cannot transcribe or start task")
+            if split_spec(self.cfg.stt)[0] == MacWhisper.name:
+                log(f"Whisper voice request failed ({type(exc).__name__})")
+                await self.emit("error", code="audio", message="Whisper request failed. Check Voice settings and try again.")
+            else:
+                await self.emit("error", code="audio", message="Cannot transcribe or start task")
 
     async def receive(self, msg):
         if isinstance(msg, bytes):

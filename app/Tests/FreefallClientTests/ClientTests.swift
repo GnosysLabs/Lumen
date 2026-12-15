@@ -9,6 +9,21 @@ import Testing
 
 /// Everything here is offline: no screen capture, no microphone, no posted events.
 @Suite struct ClientTests {
+    @Test func inputTapDropsLateCallbacksAcrossRestarts() {
+        // NSMapTable's Objective-C lookup can autorelease the returned owner.
+        let second = autoreleasepool {
+            let tap = UserInputTap(clock: SessionClock())
+            let first = tap.register()
+            #expect(UserInputTap.owner(first) === tap)
+            tap.stop()
+            let replacement = tap.register()
+            #expect(UserInputTap.owner(first) == nil)
+            #expect(UserInputTap.owner(replacement) === tap)
+            return replacement
+        }
+        #expect(UserInputTap.owner(second) == nil)
+    }
+
     // MARK: Self-test session switches
 
     @Test func sessionsCaptureAndTapByDefaultAndBlankFramesHoldNoPixels() throws {

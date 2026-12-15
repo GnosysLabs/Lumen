@@ -26,7 +26,7 @@ struct PopoverView: View {
                     if let t = state.current { now(t) }
                     if let a = state.answer { answerCard(a) }
                     mode
-                    liveToggle
+                    if state.voiceLocal { whisperRow } else { liveToggle }
                     if state.current == nil { recent }
                 }
                 .padding(.horizontal, 19).padding(.vertical, 16)
@@ -224,6 +224,26 @@ struct PopoverView: View {
             Button("Later") { state.updateNote = nil }.buttonStyle(LinkButton())
         }
         .accessibilityElement(children: .contain)
+    }
+
+    var whisperRow: some View {
+        let direct = state.speechInput == .whisper
+        let ready = state.voiceStaysLocal && state.brain.running && (!direct || state.localDictation)
+        return HStack(spacing: 10) {
+            Image(systemName: state.listening ? "waveform.circle.fill" : "waveform")
+                .font(.system(size: 16, weight: .semibold)).foregroundStyle(OB.accentText)
+                .frame(width: 32, height: 32).background(P.canopySoft, in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(direct ? "Whisper on this Mac" : "Whisper server").font(T.headline)
+                Text(state.listening ? "Listening… Release the keys or click Stop." :
+                     ready ? "Hold \(state.companion.talk.display) or click the mic to talk." :
+                     state.status == .connecting ? "Connecting…" : "Check local transcription settings.")
+                    .font(T.callout).foregroundStyle(OB.ink2)
+            }
+            Spacer()
+            Button("Voice") { settings(.voice) }.buttonStyle(SecondaryButton())
+        }
+        .padding(12).background(OB.card, in: RoundedRectangle(cornerRadius: 13))
     }
 
     var liveToggle: some View {

@@ -599,11 +599,11 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
                     Text("Speech to text").font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink).frame(width: 130, alignment: .leading)
-                    OBSegments(label: "Speech to text", options: [(true, "On this Mac"), (false, "Cloud")],
+                    OBSegments(label: "Speech to text", options: [(true, "On this Mac"), (false, "Automatic")],
                                selection: Binding(get: { state.voiceLocal }, set: { state.setVoiceLocal($0) }))
                 }
                 Text(state.voiceLocal
-                     ? "Whisper on this Mac turns speech into text. Set it up once (README: Voice that stays on your Mac). Live stays off."
+                     ? (state.speechInput == .whisper ? "Whisper transcribes English on this Mac. No server or API key needed." : "Start a local Whisper server to transcribe on this Mac. Live stays off.")
                      : "Your voice is sent with your request, to the companies on the previous screen.")
                     .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
