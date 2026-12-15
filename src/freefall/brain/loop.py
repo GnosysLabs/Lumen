@@ -37,6 +37,7 @@ from ..commands import (
 )
 from ..decide import base as dq
 from ..decide.base import Decider
+from ..decide.local import LocalDecider
 from ..providers.base import Message, Provider
 from ..safety.gate import SafetyGate, Verdict
 from ..safety.killswitch import KillSwitch
@@ -236,6 +237,8 @@ class Brain:
         self.task_from_partial = False
         self._done_summary: str | None = None
         self._last_dispatch_t: float | None = None
+        self._observed_t: float | None = None
+        self._awaiting_navigation = False
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
@@ -538,6 +541,9 @@ class Brain:
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
+            self._awaiting_navigation = cmd.verb == "open" or (
+                cmd.verb == "press" and cmd.args["keys"] in (["return"], ["enter"])
+            )
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -694,6 +700,7 @@ class Brain:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
+        self._observed_t = frame.t
         self.draw_budget.new_turn()
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
@@ -979,7 +986,20 @@ class Brain:
     async def _settle(self) -> None:
         """Wait (bounded) until the screen shows a reaction to our last action."""
         if not self.cfg.dry_run and self._last_dispatch_t is not None:
-            await self.ring.wait_change_after(self._last_dispatch_t, self.cfg.app_response_timeout_s)
+            timeout = self.cfg.app_response_timeout_s
+            changed = await self.ring.wait_change_after(self._last_dispatch_t, timeout)
+            # The first update can be a tab animation or an empty loading page.
+            # Give a navigation up to two more short frame intervals to settle.
+            if changed and self._awaiting_navigation and getattr(self.provider, "interactive", False):
+                self._awaiting_navigation = False
+                deadline = self._last_dispatch_t + min(timeout, 0.85)
+                for _ in range(2):
+                    remaining = deadline - self.clock.now()
+                    if remaining <= 0:
+                        break
+                    changed = await self.ring.wait_change_after(changed.t, min(0.32, remaining))
+                    if not changed:
+                        break
 
     async def _app_state(self, frame: Frame) -> str:
         """Element names and values for a step_done question, so a decider
@@ -1064,6 +1084,12 @@ class Brain:
 
     async def _run(self, task: str) -> RunResult:
         self.task = task
+        local_check = isinstance(self.decider, LocalDecider) and self.cfg.verify_done and not self.cfg.dry_run
+        if local_check and not self.cfg.guide:
+            self.hints.append(
+                "After input, check the latest screenshot before saying done. Cite the visible result. "
+                "An accepted command only means input was posted. If blocked, explain why and stop."
+            )
         start = self.clock.now()
         if self.tasks.active() is None:
             self.tasks.add(task, activate=True)
@@ -1099,6 +1125,7 @@ class Brain:
                 self._turn_mutated
                 and self.cfg.early_done_threshold is not None
                 and self.decider is not None
+                and not local_check
                 and not self.cfg.dry_run
             ):
                 # Overlap: the planner starts on the same frame while step_done
@@ -1146,6 +1173,9 @@ class Brain:
                 result.status = "done"
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
                 break
+            if blocker := getattr(self.provider, "blocked", ""):
+                result.status, result.summary, result.error = "unverified", blocker, blocker
+                break
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
@@ -1155,6 +1185,34 @@ class Brain:
                 break
             if self._done_summary is not None:
                 summary = self._done_summary
+                if local_check:
+                    # The offline checker cannot see pixels. Require a separate
+                    # planner observation after input, never a predicted outcome.
+                    evidence = getattr(self.provider, "evidence", summary)
+                    missing = not evidence or re.search(
+                        r"\b(?:could(?:n['’]t| not)|can(?:not|['’]t)|unable to|did(?:n['’]t| not)) "
+                        r"(?:verify|confirm|complete|finish|find|access|open|load)\b",
+                        f"{summary} {evidence}", re.I,
+                    )
+                    if self._turn_mutated and turn < self.cfg.max_turns:
+                        self._done_summary = None
+                        self.feedback.append("Verify the result on the next image. Do not repeat the action.")
+                        await self._settle()
+                        continue
+                    if self._last_dispatch_t is not None and (
+                        self._observed_t is None or self._observed_t <= self._last_dispatch_t
+                    ):
+                        result.status = "unverified"
+                        result.error = "No new screen image after the action."
+                    elif why := self._app_check():
+                        result.status, result.error = "unverified", why
+                    elif missing:
+                        result.status = "unverified"
+                        result.error = "The result could not be confirmed on screen."
+                    else:
+                        result.status = "done"
+                    result.summary = summary
+                    break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:

@@ -153,6 +153,8 @@ class Session:
         self.ws = ws
         self.local = ws is None
         self.cfg = cfg
+        self.prepared = None
+        self.preparing = None
         self.mac_whisper = MacWhisper.installed() if split_spec(cfg.stt)[0] == MacWhisper.name else MacWhisper.fallback(cfg)
         self.id = "s_" + uuid.uuid4().hex
         self.clock = SessionClock()
@@ -313,6 +315,8 @@ class Session:
         if platform is not None and platform not in PLATFORMS:
             raise ValueError("invalid platform")
         self.platform = platform
+        if not self.local and split_spec(self.cfg.provider)[0] in ("chatgpt", "codex") and not self.preparing:
+            self.preparing = asyncio.create_task(self.prepare_planner())
         await self.emit(
             "session.created",
             session=self.id,
@@ -325,6 +329,16 @@ class Session:
             **({"push_to_talk_local": True} if self.mac_whisper else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
+
+    async def prepare_planner(self):
+        # Run CLI checks and start the sandbox while idle. No model request.
+        try:
+            provider = get_provider(self.cfg.provider, self.cfg)
+            await provider.prepare()
+            self.prepared = provider
+        except Exception as exc:
+            # A real request will retry and surface any persistent error.
+            log(f"Planner startup deferred ({type(exc).__name__})")
 
     def media(self, msg):
         kind, ts, seq = HEADER.unpack_from(msg)
@@ -618,8 +632,9 @@ class Session:
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
         sink.held.keys = list(self.state.get("held", []))
         guide = self.mode == "guide"
+        prepared = self.prepared if planning and (provider or cfg.provider) == cfg.provider else None
         b = SessionBrain(
-            provider=model or get_provider(provider or cfg.provider, cfg),
+            provider=model or prepared or get_provider(provider or cfg.provider, cfg),
             decider=decision,
             ring=self.ring,
             executor=sink,
@@ -654,9 +669,6 @@ class Session:
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []
-        state_hint = {k: v for k, v in self.state.items() if k != "drive_consent"}
-        if state_hint:
-            b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
         if planning and self.memory:
             hint = memory_hint(self.memory)
             b.hints.append(hint)
@@ -1052,6 +1064,9 @@ class Session:
             await self.publish_tasks()
 
     async def close(self):
+        if self.preparing and not self.preparing.done():
+            self.preparing.cancel()
+            await asyncio.gather(self.preparing, return_exceptions=True)
         async with AsyncExitStack() as cleanup:
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)

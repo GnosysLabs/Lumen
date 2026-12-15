@@ -21,15 +21,16 @@ What Freefall does and does not do here:
   is disabled for this process (the list must be read in full, and the running
   app-server must then report no MCP server on, or the provider stops), the sandbox is read-only, approvals are never
   granted, threads are ephemeral (not saved) and the working directory is an
-  empty folder. The model gets exactly one tool, `freefall_commands`, which
-  hands Freefall command lines back.
-- Lines from that tool are yielded as plain text, so they go through the same
+  empty folder. Interactive tasks return structured lines without tools.
+  Standalone requests use one tool, `freefall_commands`.
+- Command lines are yielded as plain text, so they go through the same
   LineParser, safety gate and mode (dry-run, background, drive) as every other
   provider. If Codex starts any other tool, the turn is interrupted and the
   step fails closed.
 
-Each `stream()` call is one ephemeral thread with one turn: the brain sends a
-fresh system prompt and context every turn, so no history is kept in Codex.
+Interactive requests share a thread only within one task. Each observation
+arrives as a new user input, including the latest screenshot. Standalone calls
+and dry runs get a fresh ephemeral thread each time.
 One app-server process is shared per event loop and binary.
 """
 
@@ -42,6 +43,7 @@ import os
 import re
 import subprocess
 from collections import deque
+from copy import copy, deepcopy
 from glob import glob
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Sequence
@@ -83,6 +85,25 @@ TOOL_PREAMBLE = (
     f"{TOOL_NAME}. Deliver this turn's command lines by calling {TOOL_NAME} once with all of them, "
     "then end your turn. Do not write the commands as chat text and do not use any other tool.\n\n"
 )
+
+FEEDBACK_PREAMBLE = (
+    "Return the next Freefall command lines as structured output. Use no tools. "
+    "Each new user input includes the latest screen. An accepted input only means it was posted. "
+    "Stop each batch at a page or app transition and check the next screen. "
+    "Do not reopen tabs or repeat failed actions. Try another approach or report the blocker. "
+    "Never combine done with input actions. Only report completion after seeing the requested result. "
+    "If blocked, explain why in blocked and return no commands.\n\n"
+)
+FEEDBACK_SCHEMA = deepcopy(TOOL_SPEC["inputSchema"])
+FEEDBACK_SCHEMA["properties"]["lines"]["minItems"] = 0
+FEEDBACK_SCHEMA["properties"]["lines"]["maxItems"] = 6
+FEEDBACK_SCHEMA["properties"]["evidence"] = {
+    "type": "string",
+    "description": "For done, cite specific visible evidence from the latest screen, or the answer delivered "
+    "for a question. Otherwise use an empty string.",
+}
+FEEDBACK_SCHEMA["properties"]["blocked"] = {"type": "string", "description": "Empty unless unable to proceed."}
+FEEDBACK_SCHEMA["required"].extend(["evidence", "blocked"])
 
 # Codex features turned off for the Freefall process, when this Codex version
 # has them (an unknown `--disable` name makes Codex refuse to start).
@@ -719,7 +740,22 @@ class ChatGPTProvider:
         self._argv = argv
         self._factory = transport_factory
         self.turn_timeout_s = turn_timeout_s
+        self.interactive = False
+        self.evidence = ""
+        self.blocked = ""
+        self._thread = None
         self.timing = StreamTiming()
+
+    def for_task(self):
+        """Share only the prepared CLI configuration across separate tasks."""
+        session = copy(self)
+        session.interactive = True
+        session._thread = None
+        return session
+
+    async def prepare(self):
+        """Start the locked-down CLI without sending any screen, text or audio."""
+        await self._client()
 
     def _launch(self) -> list[str]:
         if self._argv is None:
@@ -743,7 +779,7 @@ class ChatGPTProvider:
             "sandbox": "read-only",
             "approvalPolicy": "never",
             "ephemeral": True,
-            "dynamicTools": [TOOL_SPEC],
+            "dynamicTools": [] if self.interactive else [TOOL_SPEC],
             "config": {"web_search": "disabled"},
             "serviceName": "freefall",
         }
@@ -764,10 +800,18 @@ class ChatGPTProvider:
         self.timing = StreamTiming()
         client = await self._client()
         instructions, items = build_input(messages, images)
-        started = await client.request("thread/start", self._thread_params(instructions))
-        thread_id = str(((started or {}).get("thread") or {}).get("id") or "")
-        if not thread_id:
-            raise ProviderError("Codex thread/start returned no thread id")
+        self.evidence = self.blocked = ""
+        if self.interactive:
+            instructions = FEEDBACK_PREAMBLE + instructions.removeprefix(TOOL_PREAMBLE)
+        if self._thread and self._thread[:2] == (client, instructions):
+            thread_id = self._thread[2]
+        else:
+            started = await client.request("thread/start", self._thread_params(instructions))
+            thread_id = str(((started or {}).get("thread") or {}).get("id") or "")
+            if not thread_id:
+                raise ProviderError("Codex thread/start returned no thread id")
+            if self.interactive:
+                self._thread = (client, instructions, thread_id)
         queue = client.subscribe(thread_id)
         turn_id = ""
         finished = False
@@ -775,6 +819,8 @@ class ChatGPTProvider:
         text: list[str] = []
         try:
             turn_params: dict[str, Any] = {"threadId": thread_id, "input": items}
+            if self.interactive:
+                turn_params["outputSchema"] = FEEDBACK_SCHEMA
             if self.effort:
                 turn_params["effort"] = self.effort
             turn = await client.request("turn/start", turn_params)
@@ -796,7 +842,8 @@ class ChatGPTProvider:
                 method = msg.get("method")
                 params = msg.get("params") or {}
                 if "id" in msg:  # a request from Codex
-                    if method == "item/tool/call" and params.get("tool") == TOOL_NAME and not params.get("namespace"):
+                    if (not self.interactive and method == "item/tool/call"
+                            and params.get("tool") == TOOL_NAME and not params.get("namespace")):
                         lines = split_lines(params.get("arguments"))
                         await client.reply(
                             msg,
@@ -823,7 +870,7 @@ class ChatGPTProvider:
                 if method == "item/started":
                     kind = (params.get("item") or {}).get("type")
                     tool = (params.get("item") or {}).get("tool")
-                    if kind not in ALLOWED_ITEMS or (kind == "dynamicToolCall" and tool != TOOL_NAME):
+                    if kind not in ALLOWED_ITEMS or (kind == "dynamicToolCall" and (self.interactive or tool != TOOL_NAME)):
                         raise ProviderError(
                             f"Codex started a {kind} step, which Freefall does not allow; the step was stopped"
                         )
@@ -843,7 +890,20 @@ class ChatGPTProvider:
                         err = t.get("error") or {}
                         raise ProviderError(f"Codex turn failed: {str(err.get('message') or 'unknown')[:200]}")
                     break
-            if not sent_lines and "".join(text).strip():
+            if self.interactive:
+                try:
+                    plan = json.loads("".join(text))
+                    if not isinstance(plan, dict) or not isinstance(plan.get("lines"), list):
+                        raise ValueError
+                    self.evidence = plan["evidence"].strip()[:500]
+                    self.blocked = plan["blocked"].strip()[:300]
+                except (ValueError, KeyError, AttributeError) as exc:
+                    raise ProviderError("ChatGPT returned an invalid action plan") from exc
+                self.timing.mark_token()
+                if not self.blocked:
+                    for line in split_lines(plan)[:6]:
+                        yield line + "\n"
+            elif not sent_lines and "".join(text).strip():
                 # The model wrote its lines as chat text: the parser and the
                 # safety gate decide what they are, as for any text provider.
                 self.timing.mark_token()

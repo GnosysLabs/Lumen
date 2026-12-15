@@ -98,6 +98,10 @@ class LocalDecider:
             if q.kind == "predicate":
                 if q.name == "addressed_to_agent":
                     a.probability = 0.85 if imperative(text) else 0.3
+                elif q.name == "step_done":
+                    # No image understanding. An undecided 0.5 used to pass
+                    # the planner's completion threshold as a positive verdict.
+                    a.probability = None
                 elif q.name == "needs_replan":
                     a.probability = 0.1
                 else:

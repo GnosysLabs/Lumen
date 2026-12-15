@@ -423,3 +423,23 @@ def test_scrolling_that_changes_nothing_is_stuck():
     brain, provider, backend, _ = _live("scroll 640 400 0 500\n")
     result = asyncio.run(brain.run("find the pricing table"))
     assert result.status == "stuck" and result.turns == 3
+
+
+def test_local_checker_never_confirms_an_action_from_its_planning_frame():
+    from freefall.decide.local import LocalDecider
+
+    brain, provider, backend, _ = make(
+        ['click 12 25\ndone "opened"\n', 'done "opened"\n'],
+        decider=LocalDecider(), dry_run=False, app_response_timeout_s=0.01,
+    )
+    result = asyncio.run(brain.run("Open the blue panel"))
+    assert result.status == "unverified"
+    assert len(provider.calls) == 2
+    assert sum(e.kind == "mouse_down" for e in backend.posted) == 1
+
+
+def test_local_checker_rejects_an_explicitly_unverified_summary():
+    from freefall.decide.local import LocalDecider
+
+    brain, *_ = make('done "I couldn’t confirm the results."\n', decider=LocalDecider(), dry_run=False)
+    assert asyncio.run(brain.run("Find a recipe")).status == "unverified"

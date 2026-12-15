@@ -35,6 +35,14 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     var steps: [Step] = []
     var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
     var landed: Bool { state == "done" }
+    var writtenAnswer: String? {
+        for step in steps.reversed() where step.ok {
+            if case .draw(let drawing) = CommandParser.parse(step.line)?.command, drawing.shape == .answer {
+                return drawing.text
+            }
+        }
+        return nil
+    }
 }
 
 /// A request waiting for the brain. A string literal is a typed request.

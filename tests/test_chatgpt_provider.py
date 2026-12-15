@@ -718,3 +718,31 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
         f"\nDONE CHECK: {len(cmds)} dry-run command(s) {[c['line'] for c in cmds]}, "
         f"{len(safety)} safety check(s) allow, final state {final['state']}"
     )
+
+
+def test_interactive_feedback_reuses_only_one_tasks_thread_and_sends_fresh_images():
+    plans = iter([
+        {"lines": ["click 30 10"], "evidence": "", "blocked": ""},
+        {"lines": ['done "75"'], "evidence": "Complete 75", "blocked": ""},
+        {"lines": ["click 12 20"], "evidence": "", "blocked": "Window unavailable"},
+    ])
+
+    async def turn(t):
+        await t.from_codex.put(note("item/agentMessage/delta", delta=json.dumps(next(plans))))
+        await t.from_codex.put(note("turn/completed", turn={"id": "U", "status": "completed"}))
+
+    async def consume(p):
+        task = p.for_task()
+        assert [s async for s in task.stream(MSGS, images=[FRAME])] == ["click 30 10\n"]
+        after = Frame(b"changed", 64, 40, 1.0)
+        assert [s async for s in task.stream(MSGS, images=[after])] == ['done "75"\n']
+        assert task.evidence == "Complete 75"
+        other = p.for_task()
+        assert [s async for s in other.stream(MSGS, images=[FRAME])] == []
+        assert other.blocked == "Window unavailable"
+
+    _, t = run_memory(turn, consume)
+    starts = [m["params"] for m in t.sent if m.get("method") == "thread/start"]
+    assert len(starts) == 2 and all(s["ephemeral"] and not s["dynamicTools"] for s in starts)
+    turns = [m["params"] for m in t.sent if m.get("method") == "turn/start"]
+    assert turns[0]["input"][0]["url"] != turns[1]["input"][0]["url"]

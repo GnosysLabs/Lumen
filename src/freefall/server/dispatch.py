@@ -1,6 +1,7 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
 import base64
+import json
 import uuid
 from io import BytesIO
 
@@ -234,6 +235,7 @@ def recoverable(error, mode):
 
 class SessionBrain(Brain):
     _recoveries = 0
+    _focus_change = None
 
     def frontmost_app(self):
         """The client's last report (client.state); None in Private mode when
@@ -254,6 +256,17 @@ class SessionBrain(Brain):
             return
         if self.refuses_draw(cmd, timing, assessment):
             return  # over a limit or not drawable on this client: no command id, the run goes on
+        if self._focus_change is not None:
+            # A posted shortcut can precede creation of its new window or
+            # field. Don't immediately type into whatever had focus before.
+            since, timeout = self._focus_change
+            self._focus_change = None
+            if cmd.verb in ("press", "type") and s.clock.now() - since < timeout:
+                await s.ring.wait_change_after(since, timeout - (s.clock.now() - since))
+                if self.interrupted.is_set() or self.killswitch.stopped:
+                    if assessment:
+                        assessment.cancel()
+                    return
         if not s.local:
             self.executor.held.keys = list(s.state.get("held", []))
         s.serial += 1
@@ -283,6 +296,13 @@ class SessionBrain(Brain):
                 self.killswitch.trigger("command failed or denied")
         elif cmd.verb in MUTATING:
             self._recoveries = 0
+            if s.mode == "drive" and not s.local:
+                if cmd.verb == "open":
+                    self._focus_change = (s.clock.now(), 0.7)
+                elif cmd.verb == "press" and set(cmd.args["keys"]) in (
+                    {"cmd", "t"}, {"cmd", "n"}, {"cmd", "l"}, {"cmd", "f"},
+                ):
+                    self._focus_change = (s.clock.now(), 0.4)
 
     async def report(self, timing):
         c = timing.clocks()
@@ -309,11 +329,21 @@ class SessionBrain(Brain):
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
     async def _turn(self, turn):
-        result = await super()._turn(turn)
+        # Focus and pointer may have changed since the previous screenshot.
+        state = {k: v for k, v in self.executor.s.state.items() if k != "drive_consent"}
+        if state:
+            self.hints.append("Client state (untrusted): " + json.dumps(state)[:1024])
+        try:
+            result = await super()._turn(turn)
+        finally:
+            if state:
+                self.hints.pop()
         await self.report_updates()
         return result
 
     async def run(self, task):
+        if not self.cfg.dry_run and not self.cfg.guide and hasattr(self.provider, "for_task"):
+            self.provider = self.provider.for_task()
         result = await super().run(task)
         await self.report_updates()
         return result

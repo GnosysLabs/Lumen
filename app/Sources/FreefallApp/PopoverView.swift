@@ -79,6 +79,10 @@ struct PopoverView: View {
         case .connecting: return ("Connecting", P.hold)
         case .unreachable: return ("Not reachable", P.cutaway)
         case .connected:
+            if state.brain.running, let key = BrainLaunch.provider(named: state.provider).keyAccount,
+               !state.keyIsSaved(key), ProcessInfo.processInfo.environment[key]?.isEmpty != false {
+                return ("\(state.provider) needs an API key", P.hold)
+            }
             let s = state.menuBarActivity.displayLabel
             return s == .idle ? ("Ready", P.landed) : (s.word, s.dot)
         }

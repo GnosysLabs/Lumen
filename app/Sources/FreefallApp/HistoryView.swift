@@ -81,6 +81,21 @@ struct HistoryView: View {
                     }
                     Text(meta(t, waited: waited)).font(T.caption).foregroundStyle(P.ink2)
                 }
+                if let answer = t.writtenAnswer {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Answer").font(T.headline)
+                            Spacer()
+                            Button("Copy answer") {
+                                _ = AnswerActions.copy(answer, to: SystemPasteboard())
+                            }.buttonStyle(SecondaryButton())
+                        }
+                        Text(answer).font(T.body).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(OB.card))
+                }
                 if !t.notes.isEmpty {
                     Text(t.notes.joined(separator: " ")).font(T.body).foregroundStyle(P.ink2)
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
