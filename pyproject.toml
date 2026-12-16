@@ -86,6 +86,8 @@ dependencies = [
   "mlx-audio==0.6.12; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "mlx-metal==0.32.5; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "numpy==2.5.5; sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "packaging==26.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "pygments==2.21.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "pyyaml==6.0.5; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "regex==2026.12.10; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "requests==2.34.2; sys_platform == 'darwin' and platform_machine == 'arm64'",
