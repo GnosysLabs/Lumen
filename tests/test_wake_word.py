@@ -58,3 +58,33 @@ def test_hands_free_ignores_conversation_and_acts_after_the_name(monkeypatch):
             assert started[-1] == "open music"
 
     asyncio.run(run())
+
+
+def test_an_answer_to_lumens_question_needs_no_wake_word(monkeypatch):
+    """Lumen asked "Do you mean the Downloads window or the Desktop window?":
+    the user just answers, without saying "Lumen" first."""
+    from types import SimpleNamespace
+
+    from lumen.brain import RunResult
+    from lumen.server.session import ANSWER_ARMED_S
+
+    async def run():
+        async with client() as (ws, s):
+            task = s.tasks.add("close the finder window", activate=True)
+            s.current = task.id
+
+            async def asks(_):
+                return RunResult("asked", summary="Do you mean the Downloads window or the Desktop window?", turns=1)
+
+            await s.plan(SimpleNamespace(run=asks, cfg=SimpleNamespace(guide=False), said=[], _history=[]), task)
+            assert s.waiting and s.wake_armed_until >= s.clock.now() + ANSWER_ARMED_S - 1
+            started = []
+
+            async def start(text, user=False, **_):
+                started.append(text)
+
+            s.start = start
+            await run_clip(monkeypatch, s, "the downloads one")
+            assert started == ["the downloads one"]
+
+    asyncio.run(run())

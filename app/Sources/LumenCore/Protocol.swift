@@ -347,11 +347,15 @@ public struct ClientState: Codable, Equatable, Sendable {
     public var ax_focus: Focus?
     /// Apps running with a Dock icon, on the whole screen only (never in Private mode).
     public var open_apps: [String]?
+    /// Titles of the frontmost app's open windows ("" for an untitled one);
+    /// [] when it has none. Only sent with `frontmost_app`.
+    public var front_windows: [String]?
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
-                openApps: [String]? = nil) {
+                openApps: [String]? = nil, frontWindows: [String]? = nil) {
         self.held = held
         self.frontmost_app = frontmostApp
         self.open_apps = openApps
+        self.front_windows = frontWindows
         self.pointer = Point(x: pointerX, y: pointerY)
         self.ax_focus = axFocus.map { Focus(role: $0.role, title: $0.title) }
     }

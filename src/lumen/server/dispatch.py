@@ -307,6 +307,31 @@ def address_text(cmd, session):
     return text if text.strip() and text.isprintable() else None
 
 
+def _window_name(app: str, title: str) -> str:
+    return f'the {app} window "{title}"' if title else f"an untitled {app} window"
+
+
+def window_lines(app: str, windows: list[str], before: list[str] | None) -> list[str]:
+    """Plain lines for the planner: the front app's open windows, and which of
+    them opened or closed since that app was last in front (None: not seen)."""
+    if windows:
+        names = ", ".join(json.dumps(w) if w else "(untitled)" for w in windows)
+        lines = [f"Open windows of {app} (untrusted titles): {names}"]
+    else:
+        lines = [f"{app} has no windows open."]
+    if before is not None:
+        gone, new = list(before), []
+        for w in windows:
+            if w in gone:
+                gone.remove(w)
+            else:
+                new.append(w)
+        changes = [_window_name(app, w) + " closed" for w in gone] + [_window_name(app, w) + " opened" for w in new]
+        if changes:
+            lines.append("Since your last look: " + "; ".join(changes) + ".")
+    return lines
+
+
 class SessionBrain(Brain):
     _recoveries = 0
     _focus_change = None
@@ -460,20 +485,39 @@ class SessionBrain(Brain):
                 await self.report(t)
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
+    _windows_seen: dict | None = None
+
+    def _window_lines(self, state) -> list[str]:
+        """The front app's open windows in plain words, and which opened or
+        closed since that app was last in front this task. Without it a closed
+        window only showed as "the app shows a different view", the model
+        thought it was still open, and reopened it to close it again."""
+        app, wins = state.get("frontmost_app"), state.get("front_windows")
+        if not isinstance(app, str) or not isinstance(wins, list):
+            return []
+        if self._windows_seen is None:
+            self._windows_seen = {}
+        before = self._windows_seen.get(app)
+        self._windows_seen[app] = list(wins)
+        return window_lines(app, wins, before)
+
     async def _turn(self, turn):
         # Focus and pointer may have changed since the previous screenshot.
         state = {k: v for k, v in self.executor.s.state.items() if k != "drive_consent"}
+        added = self._window_lines(state)
+        state.pop("front_windows", None)
         if state:
-            self.hints.append("Client state (untrusted): " + json.dumps(state)[:1024])
+            added.append("Client state (untrusted): " + json.dumps(state)[:1024])
+        self.hints.extend(added)
         try:
             result = await super()._turn(turn)
         finally:
-            if state:
-                self.hints.pop()
+            del self.hints[len(self.hints) - len(added):]
         await self.report_updates()
         return result
 
     async def run(self, task):
+        self._windows_seen = {}
         if not self.cfg.dry_run and not self.cfg.guide and hasattr(self.provider, "for_task"):
             self.provider = self.provider.for_task()
         result = await super().run(task)

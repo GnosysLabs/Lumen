@@ -1136,7 +1136,8 @@ final class AppState: ObservableObject {
         case .phrase(let audio):
             transcribing = true
             let point = Displays.pointer
-            if effectiveMode == .drive || effectiveMode == .background { hideCommandBox() }
+            // Lumen's windows stay until the phrase turns out to be a request
+            // (taskUpdated): a cough or the TV used to close Settings.
             // With the wake word the orb stays calm until "Lumen" is heard.
             if !wakeWord { overlay.model.set(state: .thinking, text: "Transcribing…") }
             // Keep each packet within the existing 40 ms wire format.
@@ -1307,7 +1308,21 @@ final class AppState: ObservableObject {
 
     // MARK: - Task bookkeeping
 
+    /// A spoken request just became a task that acts on the screen: clear
+    /// Lumen's own windows out of its way, once, when it starts. Not on every
+    /// sound the mic hears, and not again on later updates of a running task,
+    /// so Settings opened meanwhile stays open.
+    static func clearsScreen(_ t: TaskUpdated, session: String?, before: [TaskRecord], handsFree: Bool, acts: Bool) -> Bool {
+        guard handsFree, acts, t.state == "active", t.origin == "user" else { return false }
+        let key = TaskBook.run(session: session, task: t.task_id)
+        return !before.contains { $0.run == key && $0.state == "active" }
+    }
+
     func taskUpdated(_ t: TaskUpdated) {
+        if Self.clearsScreen(t, session: brainSession, before: tasks, handsFree: handsFree,
+                             acts: effectiveMode == .drive || effectiveMode == .background) {
+            hideCommandBox()
+        }
         if handsFree && t.state == "active" {
             transcribing = false
             // A spoken request the brain accepted (after "Lumen"): lift an

@@ -249,6 +249,7 @@
                     "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
         "drive_consent": {"type": "boolean"},
         "open_apps": {"type": "array", "items": {"type": "string"}, "maxItems": 40},
+        "front_windows": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
         "ax_focus": {"type": "object", "required": ["role", "title"], "additionalProperties": false,
                      "properties": {"role": {"type": "string"}, "title": {"type": "string"}}}
       },

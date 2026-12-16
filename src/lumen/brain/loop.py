@@ -337,6 +337,14 @@ class Brain:
         self._repeat_streak = 0
         self._recent_turns: list[tuple[str, ...]] = []  # action signatures, newest last
         self._repeat_blocked = 0
+        # Done-turn guard: a reply that acted and said done in one go, whose
+        # done was then set aside (to look at the result, or after a checker's
+        # veto or silence). Its actions ran and changed the screen, so the next
+        # turn may not run them again: fast models replayed whole tasks there.
+        self._claim_next: list[str] = []  # signatures, for the coming turn
+        self._claimed: set[str] = set()  # for this turn
+        self._claim_summary = ""
+        self._claimed_skipped = 0
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -573,6 +581,17 @@ class Brain:
             self.confirmed.append(f"{said(cmd)} (skipped: the same action already ran in the last two turns)")
             self.print(f"  SKIPPED {cmd.raw}: repeated")
             self._log("repeat_skipped", line=cmd.raw)
+            self._finish_timing(timing)
+            return
+        if cmd.verb in MUTATING and self._claimed and self._signature([cmd.as_written])[0] in self._claimed:
+            if assessment is not None:
+                assessment.cancel()
+            timing.dispatched_t = self.clock.now()
+            timing.extra["verdict"] = "deny"
+            self._claimed_skipped += 1
+            self.confirmed.append(f"{said(cmd)} (skipped: it already ran before you wrote done)")
+            self.print(f"  SKIPPED {cmd.raw}: already done")
+            self._log("done_repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
             return
         self._showed = True
@@ -1028,6 +1047,21 @@ class Brain:
         ):
             del self._history[:2]
 
+    def _set_aside_done(self, summary: str, changes0: int | None) -> None:
+        """The model's done is set aside for another look. When the same reply
+        acted and the screen changed, those actions are done: tell the model,
+        and skip them if the next turn writes them again."""
+        acts = list(self._turn_actions)
+        moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
+        if not acts or not moved:
+            return
+        self._claim_next = list(self._signature(acts))
+        self._claim_summary = summary
+        self.feedback.append(
+            "Before your done, these already ran and changed the screen: " + "; ".join(acts) + ". "
+            "Do not do them again (repeats are skipped). If the screenshot shows the task complete, write done."
+        )
+
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
         no pointing or inspecting, no done."""
@@ -1338,6 +1372,7 @@ class Brain:
             self._inspected = self._showed = self._refused_turn = False
             self._turn_verbs = set()
             self._turn_actions, self._repeat_blocked = [], 0
+            self._claimed, self._claim_next, self._claimed_skipped = set(self._claim_next), [], 0
             changes0 = getattr(self.ring, "changes", None)
             turn_task = asyncio.create_task(self._turn(turn))
             if early is not None:
@@ -1366,6 +1401,18 @@ class Brain:
             result.commands += n
             if stopped and self.killswitch.stopped:
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
+                break
+            if (
+                self._claimed
+                and self._turn_actions
+                and self._claimed_skipped == len(self._turn_actions)
+                and self._done_summary is None
+            ):
+                # The whole turn only replayed what already ran before done:
+                # the task was finished then.
+                self.print("done kept: the next turn only tried to do the finished task again")
+                self._log("done_replay", turn=turn)
+                result.status, result.summary = "done", self._claim_summary
                 break
             if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):
                 # Answered (or nothing more to look at): the user acts next.
@@ -1414,6 +1461,7 @@ class Brain:
                         self._done_summary = None
                         self.feedback.append("Verify the result on the next image. Do not repeat the action.")
                         await self._settle()
+                        self._set_aside_done(summary, changes0)
                         continue
                     if self._last_dispatch_t is not None and (
                         self._observed_t is None or self._observed_t <= self._last_dispatch_t
@@ -1439,6 +1487,7 @@ class Brain:
                         "write done again; otherwise continue. Do not repeat actions that already worked."
                     )
                     self._done_summary = None
+                    self._set_aside_done(summary, changes0)
                     continue
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:
                     # The action may have succeeded. A missing verdict is no reason to repeat it.
@@ -1466,6 +1515,7 @@ class Brain:
                             "wait for them to do the work."
                         )
                         self._done_summary = None
+                        self._set_aside_done(summary, changes0)
                         continue
                     why = "dry-run: the screen never changes" if self.cfg.dry_run else "no turns left"
                     result.status = "unverified"

@@ -35,6 +35,7 @@ from .dispatch import DryRunOnly, SessionBrain, WireGate, WireSink, scripted
 
 MAX_OPEN_APPS = 40  # client.state.open_apps the planner is told about
 MAX_APP_NAME = 80
+MAX_FRONT_WINDOWS = 12  # client.state.front_windows the planner is told about
 HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive", "guide"}
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
@@ -48,6 +49,7 @@ MEMORY_END = "<<<END USER MEMORY>>>"
 
 
 WAKE_ARMED_S = 8.0  # after "Lumen" alone, how long the next phrase counts without it
+ANSWER_ARMED_S = 30.0  # after Lumen asks the user a question, the answer needs no "Lumen" for this long
 STOP_WAIT_S = 1.5  # longest a stop waits for the cancelled task to finish
 MAX_RULES_CHARS = 2000
 RULES_START = "<<<USER RULES>>>"
@@ -584,6 +586,10 @@ class Session:
                     and all(isinstance(a, str) for a in apps)
                 ):
                     self.state["open_apps"] = [a[:MAX_APP_NAME] for a in apps[:MAX_OPEN_APPS] if a.strip()]
+                wins = d.pop("front_windows", None)
+                self.state.pop("front_windows", None)
+                if isinstance(wins, list) and all(isinstance(w, str) for w in wins):
+                    self.state["front_windows"] = [w[:MAX_APP_NAME] for w in wins[:MAX_FRONT_WINDOWS]]
                 self.state.update(d)
                 if "drive_consent" in d:
                     self.consent = d["drive_consent"] is True
@@ -900,6 +906,9 @@ class Session:
             if result.status == "asked":
                 self.waiting = {"task": t.title, "history": list(b._history), "asked": result.summary or "",
                                 "mode": self.mode}
+                # Hands-free: the answer to Lumen's question is a reply, not
+                # a new request, so it needs no "Lumen" first.
+                self.wake_armed_until = self.clock.now() + ANSWER_ARMED_S
             if result.status in ("done", "asked"):
                 self.tasks.note(result.summary or result.status, t.id)
             else:

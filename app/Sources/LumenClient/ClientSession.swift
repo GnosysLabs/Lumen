@@ -675,6 +675,29 @@ public final class ClientSession {
         return Array(sorted.prefix(maxOpenApps))
     }
 
+    /// Most windows of the front app the brain is told about.
+    static let maxFrontWindows = 12
+
+    /// The windows a user would call open: normal windows and dialogs, a
+    /// minimized one marked so. Palettes, the desktop and helper windows are
+    /// left out, so "no windows" means what it says (Finder after its last
+    /// window closed). Titles are app text: the brain treats them as untrusted.
+    static func windowNames(_ windows: [(title: String, subrole: String, minimized: Bool)]) -> [String] {
+        windows
+            .filter { ["AXStandardWindow", "AXDialog", "AXSystemDialog"].contains($0.subrole) }
+            .prefix(maxFrontWindows)
+            .map { w in
+                let title = String(w.title.prefix(80))
+                return w.minimized ? title + " (minimized)" : title
+            }
+    }
+
+    static func frontWindows(pid: pid_t) -> [String] {
+        windowNames(AXNode.application(pid: pid).windows.map {
+            ($0.title, $0.subrole, ($0.attr(kAXMinimizedAttribute) as? Bool) ?? false)
+        })
+    }
+
     func publishState() {
         guard !config.isPrivate || config.targetApp != nil else { return }
         let front = Apps.frontmost
@@ -683,8 +706,9 @@ public final class ClientSession {
         let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
         let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
                                                hasTarget: config.isPrivate, targetPID: targetPID)
+        let windows = frontName != nil ? front.map { Self.frontWindows(pid: $0.processIdentifier) } : nil
         let s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
-                            openApps: config.isPrivate ? nil : Self.openApps())
+                            openApps: config.isPrivate ? nil : Self.openApps(), frontWindows: windows)
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
@@ -880,10 +904,8 @@ public final class ClientSession {
             guard let p = mark.point else { return }
             o.model.point(to: p)
             var below = p.y + 34  // under the companion, which lands on the point
-            if let r = mark.rect, r.width > 2, r.height > 2 {  // an element: outline it too
-                try? store.add(DrawItem(spec: DrawSpec(shape: .box), place: DrawPlacement(rect: r.insetBy(dx: -4, dy: -4)), start: now))
-                below = max(below, r.maxY + 8)
-            }
+            // An element: the light lands on it, so no outline; the label goes under it.
+            if let r = mark.rect, r.width > 2, r.height > 2 { below = max(below, r.maxY + 8) }
             if let label = mark.label, !label.isEmpty {
                 try? store.add(DrawItem(spec: DrawSpec(shape: .label, text: label),
                                         place: DrawPlacement(rect: CGRect(origin: p, size: .zero), anchor: CGPoint(x: p.x, y: below)),
