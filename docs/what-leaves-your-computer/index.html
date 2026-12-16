@@ -69,7 +69,7 @@
 <main>
 <article class="wrap">
   <h1>What leaves your computer</h1>
-  <p class="dateline">Updated 15 Dec 2026. Describes the code on the main branch on that date.</p>
+  <p class="dateline">Updated 16 Dec 2026. Describes the code on the main branch on that date.</p>
 
   <div class="verdict">
     <strong>Short answer</strong>
@@ -124,6 +124,9 @@
   </table>
   </div>
 
+  <h2 id="updates">Update checks</h2>
+  <p>Once a day the Mac app asks GitHub whether a newer Lumen release exists (Settings &gt; Startup, on by default). That is one request to GitHub's public releases list with no cookies, no account and no machine or user ID; GitHub sees your IP address, as with any web request. Nothing about your screen, voice or tasks is in it. Lumen then asks you before it downloads anything and again before it restarts to install, and it installs only a release signed with Lumen's own key. Turn the setting off and Lumen checks only when you pick Check for Updates.</p>
+
   <h2>What never leaves</h2>
   <ul>
     <li><b>Telemetry.</b> There is none. Timing logs are written locally under <code>runs/</code>.</li>
@@ -136,6 +139,7 @@
     <li>Pick a local planner (<code>ollama:&lt;model&gt;</code>, <code>lmstudio:&lt;model&gt;</code> or <code>vllm:&lt;model&gt;</code>).</li>
     <li>Set the decision model to <code>local</code>.</li>
     <li>Type your requests instead of speaking, and leave Live mode off.</li>
+    <li>Optionally, turn off automatic update checks in Settings &gt; Startup (they send nothing about you, see <a href="#updates">update checks</a>).</li>
   </ol>
 
   <section class="faq">

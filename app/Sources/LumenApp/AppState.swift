@@ -209,10 +209,10 @@ final class AppState: ObservableObject {
 
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
     /// Settings > Startup: check GitHub for a signed newer release once a day.
-    /// Off by default: until it is on, or the user clicks "Check for Updates...",
-    /// Lumen makes no update request. It only tells; it never downloads by itself.
+    /// On by default. It asks before downloading and again before installing;
+    /// turned off, Lumen makes no update request until "Check for Updates..." is clicked.
     @Published var updateDaily: Bool { didSet { defaults.set(updateDaily, forKey: "updateDailyCheck") } }
-    /// Set by the update controller: one line in the popover when the daily check found a release.
+    /// Set by the update controller: one line in the popover when the daily check found a release during a task.
     @Published var updateNote: String?
     /// Told after each brain start (updates: two failures in a row offer the previous version).
     var brainHealth: (Bool) -> Void = { _ in }
@@ -437,7 +437,7 @@ final class AppState: ObservableObject {
         consent = Disclosure.Consent()
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
-        updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
+        updateDaily = d.object(forKey: "updateDailyCheck") as? Bool ?? true  // on unless turned off
         speechInput = d.string(forKey: "speechInput").flatMap(SpeechInput.init(rawValue:))
             ?? (d.bool(forKey: "voiceLocal") ? .server : (CohereModel.supportedHere ? .cohere : .automatic))
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""

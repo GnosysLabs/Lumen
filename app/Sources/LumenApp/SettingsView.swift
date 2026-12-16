@@ -478,6 +478,13 @@ struct SettingsView: View {
                 launchNote = state.loginItem.note
             }))
             if let launchNote { Text(launchNote).font(T.callout).foregroundStyle(P.ink2) }
+            Toggle(isOn: $state.updateDaily) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Check for updates automatically")
+                    Text("Once a day Lumen asks GitHub for a newer release signed with Lumen's key. It asks before downloading and again before restarting to install, never during a task. Off: Lumen checks only when you pick Check for Updates in the menu-bar icon's right-click menu.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
         }
         .onAppear {
             launchAtLogin = state.loginItem.isOn

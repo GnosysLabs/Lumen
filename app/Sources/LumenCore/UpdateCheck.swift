@@ -137,11 +137,11 @@ public enum UpdateCheck {
 
     public enum Trigger: Equatable, Sendable {
         case user  // "Check for Updates..."
-        case daily  // Settings > Startup, off by default
+        case daily  // Settings > Startup, on by default
     }
 
-    /// Whether the daily check should ask GitHub now. Off (the default):
-    /// never. On: at most once a day. A user click always checks.
+    /// Whether the daily check should ask GitHub now. Turned off in Settings:
+    /// never. On (the default): at most once a day. A user click always checks.
     public static func shouldCheck(_ trigger: Trigger, dailyOptIn: Bool, lastCheck: Date?, now: Date = Date()) -> Bool {
         switch trigger {
         case .user: return true
@@ -152,8 +152,10 @@ public enum UpdateCheck {
         }
     }
 
-    /// What the app does with a check's answer. The daily check only tells
-    /// the user; it never downloads on its own.
+    /// What the app does with a check's answer. Nothing downloads without the
+    /// user's OK: the daily check asks "Download?" when it finds a release,
+    /// and only notes it in the popover while a task runs, so it never
+    /// interrupts one.
     public enum Next: Equatable, Sendable {
         case askToDownload
         case notifyOnly
@@ -161,10 +163,10 @@ public enum UpdateCheck {
         case stayQuiet
     }
 
-    public static func next(after outcome: Outcome, trigger: Trigger) -> Next {
+    public static func next(after outcome: Outcome, trigger: Trigger, taskRunning: Bool = false) -> Next {
         switch (outcome, trigger) {
         case (.available, .user): return .askToDownload
-        case (.available, .daily): return .notifyOnly
+        case (.available, .daily): return taskRunning ? .notifyOnly : .askToDownload
         case (.upToDate(let m), .user), (.noBuild(let m), .user), (.failed(let m, _), .user), (.noKey(let m, _), .user):
             return .tellUser(m)
         case (.downloaded, _): return .askToDownload

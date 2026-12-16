@@ -221,6 +221,12 @@ jobs:
         # Uploads only into a draft: a release that is already published is never changed.
         run: |
           d=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          # A draft with lumen-update.json was built, signed and uploaded by a
+          # maintainer (scripts/sign_update.py): replacing its DMG would break
+          # the signed manifest, so it is left alone.
+          if [ "$d" = true ] && gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx lumen-update.json; then
+            echo "::notice::$TAG is a signed draft from a maintainer; not uploading"; exit 0
+          fi
           case "$d" in
             true) gh release upload "$TAG" assets/* --clobber ;;
             none) gh release create "$TAG" assets/* --draft --verify-tag --generate-notes --title "Lumen $TAG" ;;

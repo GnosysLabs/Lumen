@@ -52,7 +52,8 @@ import Testing
 
     @Test func dailyCheckNeverDownloadsOnItsOwn() {
         let offer = UpdateCheck.parse(Self.json("available"), current: "0.2.0")
-        #expect(UpdateCheck.next(after: offer, trigger: .daily) == .notifyOnly)
+        #expect(UpdateCheck.next(after: offer, trigger: .daily) == .askToDownload)
+        #expect(UpdateCheck.next(after: offer, trigger: .daily, taskRunning: true) == .notifyOnly)  // never mid-task
         #expect(UpdateCheck.next(after: offer, trigger: .user) == .askToDownload)
         #expect(UpdateCheck.next(after: .upToDate("up"), trigger: .daily) == .stayQuiet)
         #expect(UpdateCheck.next(after: .failed("x", releases: nil), trigger: .daily) == .stayQuiet)

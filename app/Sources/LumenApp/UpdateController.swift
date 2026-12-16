@@ -2,7 +2,7 @@ import AppKit
 import LumenClient
 import LumenCore
 
-/// "Check for Updates..." and the opt-in daily check (design: src/lumen/update.py).
+/// "Check for Updates..." and the daily check, on by default (design: src/lumen/update.py).
 ///
 /// Flow: check (one GET, in the brain), then "Lumen X is available (you
 /// have Y). Download?", download with progress in the menu (the brain checks
@@ -59,8 +59,9 @@ final class UpdateController: NSObject {
 
     var lastCheck: Date? { state.defaults.object(forKey: "updateLastCheck") as? Date }
 
+    /// Never during first-run onboarding: the first check waits until it is done.
     func dailyTick() {
-        guard phase == .idle,
+        guard phase == .idle, state.onboarded,
               UpdateCheck.shouldCheck(.daily, dailyOptIn: state.updateDaily, lastCheck: lastCheck) else { return }
         check(.daily)
     }
@@ -131,7 +132,7 @@ final class UpdateController: NSObject {
     }
 
     func handle(_ outcome: UpdateCheck.Outcome, trigger: UpdateCheck.Trigger) {
-        switch UpdateCheck.next(after: outcome, trigger: trigger) {
+        switch UpdateCheck.next(after: outcome, trigger: trigger, taskRunning: taskRunning) {
         case .askToDownload:
             if case .available(let o) = outcome {
                 phase = .available(o)

@@ -2,7 +2,7 @@
 PY := .venv/bin/python
 CLI := $(PY) -m lumen.cli
 
-.PHONY: app app-debug app-stable brain-only open brain doctor demo dmg dmg-check test test-python test-swift clean help
+.PHONY: app app-debug app-stable brain-only open brain doctor demo dmg dmg-check release-mac test test-python test-swift clean help
 
 help:
 	@echo "make app         Python brain + Lumen.app in one go (scripts/install.sh)"
@@ -14,6 +14,7 @@ help:
 	@echo "make brain       run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
 	@echo "make dmg         dist/Lumen.dmg with the brain inside (scripts/build_dmg.sh)"
 	@echo "make dmg-check   mount it and prove the app runs its bundled brain (scripts/check_dmg.sh)"
+	@echo "make release-mac signed DMG + signed update manifest, as a DRAFT GitHub release (scripts/release_mac.sh)"
 	@echo "make test        Python tests and Swift tests"
 	@echo "make test-all    brain, macOS, Windows and Linux clients, protocol (clients/MONOREPO.md)"
 	@echo "make check-windows  type-check the real Windows backends from any OS (rustup target add x86_64-pc-windows-msvc)"
@@ -54,6 +55,9 @@ dmg:
 
 dmg-check:
 	scripts/check_dmg.sh
+
+release-mac:
+	scripts/release_mac.sh $(NOTES)
 
 test: test-python test-swift
 

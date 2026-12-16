@@ -29,8 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSWindow?
     private var indicatorObserver: AnyCancellable?
-    /// Built-in updates (design: src/lumen/update.py): nothing is asked until the user clicks
-    /// "Check for Updates…" or turns on the daily check.
+    /// Built-in updates (design: src/lumen/update.py): a daily check (on by default,
+    /// Settings > Startup) and "Check for Updates…"; downloading and installing each ask first.
     var updates: UpdateController?
     let updateItem = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
 
@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(settings)
+        if updates != nil { appMenu.addItem(updateItem) }
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Lumen", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -68,10 +69,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        // No built-in updater: Lumen is our own app now, not the GitHub
-        // release it started from. `updates` stays nil, so no menu item
-        // appears and nothing is ever asked.
+        let u = UpdateController(state: state)
+        u.changed = { [weak self] in self?.refreshUpdateItem() }
+        state.openUpdate = { [weak self, weak u] in
+            self?.popover.performClose(nil)
+            u?.menuAction()
+        }
+        updates = u
         installMenu()
+        u.start()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = StatusIcon.image(running: false)
         item.button?.target = self

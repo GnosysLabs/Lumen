@@ -3,24 +3,31 @@ import LumenCore
 import Testing
 @testable import LumenApp
 
-/// A default install makes no update request: the daily check is off until
-/// turned on, and with it off the daily tick never starts a check.
+/// Updates are built in: the daily check is on by default, but it waits for
+/// onboarding to finish, asks at most once a day, and turned off it never asks.
 @MainActor
-@Test func dailyUpdateCheckIsOffByDefaultAndTickDoesNothing() {
+@Test func dailyUpdateCheckIsOnByDefaultAndRespectsItsLimits() {
     let suite = "com.gnosyslabs.lumen.update-default-tests"
     guard let store = UserDefaults(suiteName: suite) else { return }
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
     let state = AppState(store: store)
-    #expect(!state.updateDaily)
+    #expect(state.updateDaily)  // on for a new install
     let u = UpdateController(state: state, appURL: URL(fileURLWithPath: "/nonexistent/Lumen.app"), current: "0.2.0")
+
+    state.onboarded = false
     u.dailyTick()
     #expect(u.phase == .idle)
-    #expect(store.object(forKey: "updateLastCheck") == nil)  // nothing was asked
+    #expect(store.object(forKey: "updateLastCheck") == nil)  // nothing asked during onboarding
+
+    state.onboarded = true
+    state.updateDaily = false
+    #expect(store.object(forKey: "updateDailyCheck") as? Bool == false)
+    #expect(!AppState(store: store).updateDaily)  // turned off stays off
+    u.dailyTick()
+    #expect(store.object(forKey: "updateLastCheck") == nil)  // off: nothing asked
 
     state.updateDaily = true
-    #expect(store.bool(forKey: "updateDailyCheck"))
-    #expect(AppState(store: store).updateDaily)
     // Checked within the last day: the tick still waits.
     store.set(Date(), forKey: "updateLastCheck")
     u.dailyTick()
