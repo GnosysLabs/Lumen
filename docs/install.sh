@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Freefall, the open-source voice and screen agent, in one line:
+# Install Lumen, the open-source voice and screen agent, in one line:
 #
 #   curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh
 #
@@ -96,7 +96,7 @@ download_checked() {
 install_macos() {
   ver=$(sw_vers -productVersion 2>/dev/null || echo 0)
   major=${ver%%.*}
-  [ "$major" -ge 14 ] 2>/dev/null || fail "Freefall needs macOS 14 or newer (this Mac has $ver)."
+  [ "$major" -ge 14 ] 2>/dev/null || fail "Lumen needs macOS 14 or newer (this Mac has $ver)."
   command -v hdiutil >/dev/null 2>&1 || fail "hdiutil not found"
 
   if [ -n "${FREEFALL_INSTALL_DIR:-}" ]; then
@@ -134,7 +134,7 @@ install_macos() {
   say "Installed $DEST/Freefall.app"
 
   if pgrep -x Freefall >/dev/null 2>&1; then
-    say "Freefall is running: quit it from the menu bar and open it again to use this version."
+    say "Lumen is running: quit it from the menu bar and open it again to use this version."
   fi
   if [ "${FREEFALL_NO_OPEN:-0}" != 1 ]; then
     open "$DEST/Freefall.app" || say "Open it from $DEST."
@@ -175,7 +175,7 @@ main() {
       say "  $BASE/$MSI_NAME"
       say "Check it against $BASE/$SUMS_NAME"
       ;;
-    *) fail "no Freefall build for $os" ;;
+    *) fail "no Lumen build for $os" ;;
   esac
 }
 

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Build the Freefall MSI for Windows x64: the client and the bundled brain.
+  Build the Lumen MSI for Windows x64: the client and the bundled brain.
 
 .DESCRIPTION
   1. cargo build --locked --release of freefall-windows.
@@ -90,7 +90,7 @@ if (-not (Test-Path (Join-Path $Tools "wix.exe"))) {
   dotnet tool install --tool-path $Tools wix --version $WixVersion
   if ($LASTEXITCODE -ne 0) { throw "cannot install WiX $WixVersion" }
 }
-$Msi = Join-Path $Out "Freefall-$Version-x64.msi"
+$Msi = Join-Path $Out "Lumen-$Version-x64.msi"
 & (Join-Path $Tools "wix.exe") build (Join-Path $Here "Freefall.wxs") -arch x64 -d "Version=$Version" -d "StageDir=$Stage" -o $Msi
 if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
 

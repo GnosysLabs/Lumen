@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Freefall design tokens. Every colour, font,
+/// Lumen design tokens. Every colour, font,
 /// radius, spring and timing used by the overlay and the app comes from here.
 public enum Theme {
     /// Light/dark colour from two hex values (alpha optional).
@@ -12,25 +12,27 @@ public enum Theme {
         })
     }
 
+    /// Lumen brand: black surfaces, violet light. The app always draws dark
+    /// (AppDelegate pins NSApp.appearance), so light and dark use the same values.
     public enum Palette {
-        public static let canopy = dynamic(0xFF6233, 0xFF7246)
-        public static let canopyHi = dynamic(0xFF8F61, 0xFF9C73)
-        public static let canopyDeep = dynamic(0xE34A1C, 0xF0582B)
-        public static let canopySoft = dynamic(0xFF6233, 0xFF7246, la: 0.12, da: 0.16)
-        public static let sky = dynamic(0x5E9BFF, 0x7EAFFF)
-        public static let hold = dynamic(0xF2A600, 0xFFBB2E)
-        public static let holdDeep = dynamic(0xD48A00, 0xE8A010)
-        public static let cutaway = dynamic(0xE3365A, 0xFF5577)
-        public static let landed = dynamic(0x1FA971, 0x38C98B)
-        public static let ink = dynamic(0x15171C, 0xF3F4F7)
-        public static let ink2 = dynamic(0x5A606C, 0xA4A9B5)
-        public static let ink3 = dynamic(0x8C919C, 0x6D7380)
-        public static let hairline = dynamic(0x15171C, 0xFFFFFF, la: 0.10, da: 0.09)
-        public static let hairlineStrong = dynamic(0x15171C, 0xFFFFFF, la: 0.16, da: 0.16)
-        public static let surface = dynamic(0xFFFFFF, 0x1D1F26)
-        public static let surfaceSunken = dynamic(0xF2F3F5, 0x15171C)
-        public static let materialTint = dynamic(0xFFFFFF, 0x1E2028, la: 0.72, da: 0.78)
-        public static let stratos = Color(nsColor: NSColor(hex: 0x0E1222))
+        public static let canopy = dynamic(0x8B5CF6, 0x8B5CF6)       // violet, the accent
+        public static let canopyHi = dynamic(0xB69CFF, 0xB69CFF)
+        public static let canopyDeep = dynamic(0x6D28D9, 0x6D28D9)
+        public static let canopySoft = dynamic(0x8B5CF6, 0x8B5CF6, la: 0.18, da: 0.18)
+        public static let sky = dynamic(0x7EAFFF, 0x7EAFFF)
+        public static let hold = dynamic(0xFFBB2E, 0xFFBB2E)
+        public static let holdDeep = dynamic(0xE8A010, 0xE8A010)
+        public static let cutaway = dynamic(0xFF5577, 0xFF5577)
+        public static let landed = dynamic(0x38C98B, 0x38C98B)
+        public static let ink = dynamic(0xF5F3FA, 0xF5F3FA)
+        public static let ink2 = dynamic(0xA9A3B8, 0xA9A3B8)
+        public static let ink3 = dynamic(0x6F6880, 0x6F6880)
+        public static let hairline = dynamic(0xB69CFF, 0xB69CFF, la: 0.12, da: 0.12)
+        public static let hairlineStrong = dynamic(0xB69CFF, 0xB69CFF, la: 0.22, da: 0.22)
+        public static let surface = dynamic(0x000000, 0x000000)
+        public static let surfaceSunken = dynamic(0x0E0B14, 0x0E0B14)
+        public static let materialTint = dynamic(0x07050B, 0x07050B, la: 0.86, da: 0.86)
+        public static let stratos = Color(nsColor: NSColor(hex: 0x000000))
     }
 
     public enum Gradient {
@@ -44,9 +46,9 @@ public enum Theme {
         public static func body(for s: BuddyState) -> LinearGradient {
             LinearGradient(colors: colors(for: s), startPoint: .topLeading, endPoint: .bottomTrailing)
         }
-        /// Altitude: high (cool) to horizon (warm), for onboarding art.
+        /// Night lit from below: black into deep violet, for stages and art.
         public static let altitude = LinearGradient(
-            colors: [Color(nsColor: NSColor(hex: 0x8DB3EC)), Color(nsColor: NSColor(hex: 0xC9D3EA)), Color(nsColor: NSColor(hex: 0xF6C9A8)), Color(nsColor: NSColor(hex: 0xF4A27C))],
+            colors: [Color(nsColor: NSColor(hex: 0x000000)), Color(nsColor: NSColor(hex: 0x07040D)), Color(nsColor: NSColor(hex: 0x170A2E)), Color(nsColor: NSColor(hex: 0x2E1366))],
             startPoint: .top, endPoint: .bottom)
     }
 

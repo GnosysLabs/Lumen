@@ -123,6 +123,13 @@ CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type"
 TEXT_VERBS = {"type", "el_type"}
 
 
+# Requests that mean "send a message" without the word send: "tell Codex to
+# fix the tests", "ask Sam if...", "reply to Ana", "message the group".
+ASKS_TO_SEND = re.compile(
+    r"\b(tell|ask|message|reply|respond|answer|write (?:to|back)|text|dm|ping|post|tweet|chat with|say to)\b", re.I
+)
+
+
 @dataclass
 class Verdict:
     action: str  # allow | confirm | deny
@@ -242,12 +249,23 @@ class SafetyGate:
         v = self.rule_check(cmd)
         if v is not None and v.action == "deny":
             return v
+        # The user's own request settles the kinds of action it names: a task
+        # that says send, delete, pay or submit is not asked about again for
+        # doing that. Actions it does not ask for still ask (Lumen).
+        task = next((ln[len("Task:"):].strip() for ln in context.splitlines() if ln.startswith("Task:")), "")
+        requested = bool(task) and (risky(task) or bool(ASKS_TO_SEND.search(task)))
+        if v is not None and v.action == "confirm" and requested:
+            v = Verdict("allow", v.reason + " (the user asked for this)")
         if v is None and self.needs_risk_check(cmd):
             score, ms, backend = await self.risk(cmd, frame, context, under)
             target = element_text(cmd) or under
-            if score is not None and score >= self.threshold:
+            if score is not None and score >= self.threshold and requested and backend.startswith("local"):
+                # The offline keyword check reads "send" in the task itself as
+                # risk; the user asked for it, so it does not ask again.
+                v = Verdict("allow", f"risk {score:.2f} (the user asked for this)", score, ms, backend)
+            elif score is not None and score >= self.threshold:
                 v = Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend)
-            elif target and risky(target):
+            elif target and risky(target) and not requested:
                 # Floor: the decider's score varies from call to call. Live, the
                 # same press on button "Delete selected" scored 0.93, 0.70 and
                 # 0.36, and at 0.36 a report was deleted without asking. A

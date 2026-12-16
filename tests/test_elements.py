@@ -282,14 +282,24 @@ def test_denied_element_text_never_reaches_the_client():
     asyncio.run(run())
 
 
-def test_tables_only_from_a_target_app_client():
+def test_whole_screen_tables_name_the_app_in_front(monkeypatch):
+    """Like Codex Computer Use's get_app_state: on the whole screen the planner
+    gets the front app's accessibility elements, not only a screenshot."""
+    planner = FakeProvider(script=['press #2\ndone "searched"\n'])
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+
     async def run():
-        async with client(target=None) as (ws, s):
-            await send(ws, "ax.elements", **payload(FIELD))
-            err = await until(ws, "error")
-            assert s.elements.latest is None and err
-            with pytest.raises(ValueError):
-                await s.call("act", lines=["press #1"])  # no table: rejected, nothing sent
+        async with client(mode="dry-run", target=None, decider="fake") as (ws, s):
+            await send(ws, "ax.elements", app="ChatGPT", **payload(FIELD, SEARCH))
+            await asyncio.sleep(0.05)
+            assert s.elements.latest is not None and s.elements.latest.app == "ChatGPT"
+            await send(ws, "input.text.append", text="search")
+            for _ in range(2):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+            await until(ws, "task.updated", state="done")
+            context = planner.calls[0]["messages"][1].content
+            assert "Elements of ChatGPT (accessibility" in context and '#2 button "Search"' in context
 
     asyncio.run(run())
 
@@ -335,7 +345,7 @@ def test_stale_element_result_replans_on_a_newer_frame(monkeypatch):
             await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
             await until(ws, "task.updated", state="done")
             # The replanned turn saw the stale_target feedback.
-            assert "stale_target" in planner.calls[1]["messages"][1].content
+            assert "stale_target" in planner.calls[1]["messages"][-1].content
 
     asyncio.run(run())
 

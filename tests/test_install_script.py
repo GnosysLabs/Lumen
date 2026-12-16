@@ -87,7 +87,7 @@ def mac_release(tmp_path):
             "-srcfolder",
             str(src),
             "-volname",
-            "Freefall",
+            "Lumen",
             "-format",
             "UDZO",
             "-ov",

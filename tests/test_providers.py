@@ -289,3 +289,29 @@ def test_anthropic_rejects_stream_without_message_stop(mock, monkeypatch):
     with pytest.raises(ProviderError, match="ended before message_stop"):
         collect(provider, images=())
     assert provider.timing.done_at is None
+
+
+def test_openrouter_keeps_reasoning_on_when_the_model_requires_it(mock, monkeypatch):
+    def handler(request):
+        body = json.loads(request.content)
+        if body["reasoning"] == {"enabled": False}:
+            msg = "Reasoning is mandatory for this endpoint and cannot be disabled."
+            return httpx.Response(400, json={"error": {"message": msg, "code": 400}})
+        return sse([{"choices": [{"delta": {"content": "wait 1\n"}}]}])
+
+    seen = mock(handler)
+    p = get_provider("openrouter:meta/muse-ember-1.1:free", cfg_with(monkeypatch, OPENROUTER_API_KEY="o"))
+    assert collect(p) == ["wait 1\n"]
+    assert collect(p) == ["wait 1\n"]
+    # One refusal, then the retry and every later turn keep low-effort reasoning on.
+    assert len(seen) == 3
+    later = json.loads(seen[2].content)
+    assert later["reasoning"] == {"effort": "low", "exclude": True} and later["max_tokens"] > 50
+
+
+def test_openrouter_other_400s_are_not_retried(mock, monkeypatch):
+    seen = mock(lambda r: httpx.Response(400, json={"error": {"message": "bad request"}}))
+    p = get_provider("openrouter:x/y", cfg_with(monkeypatch, OPENROUTER_API_KEY="o"))
+    with pytest.raises(ProviderError):
+        collect(p)
+    assert len(seen) == 1 and not p.reasoning_on

@@ -34,6 +34,7 @@ not start with a verb are ignored (kept in `LineParser.prose`).
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Union
@@ -66,6 +67,7 @@ VERBS = {
     "copy",
 } | INK_VERBS
 VERB_ALIASES = {
+    "ask": "say",  # say, and wait for the user (args["ask"])
     "doubleclick": "double",
     "double_click": "double",
     "dblclick": "double",
@@ -388,7 +390,7 @@ def parse_line(
             return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)")
         if verb == "open" and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
             return bad(f"open needs an app or folder name (1-{MAX_OPEN_CHARS} printable chars)")
-        return Command(verb, {"text": text}, raw, index)
+        return Command(verb, {"text": text, **({"ask": True} if verb_raw == "ask" else {})}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]
 
@@ -596,6 +598,7 @@ class LineParser:
     prose: list[str] = field(default_factory=list)
     space: str = PIXELS
     elements: Any = None  # the element table shown to the model this turn
+    invoke: list[str] | None = None  # lines of an open <invoke> block
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -619,6 +622,21 @@ class LineParser:
 
     def _line(self, line: str) -> list[Parsed]:
         stripped = line.strip()
+        # Some models answer in tool-call markup (<invoke name="click">
+        # <parameter name="x">5</parameter>...</invoke>) instead of command
+        # lines. Live, a whole turn was lost to it: read it as the same line.
+        if self.invoke is None and stripped.startswith("<invoke "):
+            self.invoke = []
+        if self.invoke is not None:
+            self.invoke.append(line)
+            if "</invoke>" not in stripped:
+                return []
+            block, self.invoke = "\n".join(self.invoke), None
+            converted = invoke_line(block)
+            if converted is None:
+                self.prose.append(block.strip()[:300])
+                return []
+            line = stripped = converted
         if stripped.startswith("```"):
             self.in_fence = not self.in_fence
             rest = stripped.lstrip("`").strip()
@@ -639,6 +657,19 @@ class LineParser:
             return []
         self.count += 1
         return [p]
+
+
+def invoke_line(block: str) -> str | None:
+    """`<invoke name="type"><parameter name="text">Hi</parameter></invoke>`
+    -> `type "Hi"`: the verb, then each parameter in order, text quoted."""
+    m = re.search(r'<invoke\s+name="([A-Za-z_]+)"', block)
+    if not m:
+        return None
+    parts = [m.group(1)]
+    for value in re.findall(r'<parameter\s+name="[^"]*">(.*?)</parameter>', block, re.S):
+        v = value.strip()
+        parts.append(v if re.fullmatch(r"[-+]?\d+(\.\d+)?|#\d+|[a-z0-9]+(\+[a-z0-9]+)*", v) else json.dumps(v))
+    return " ".join(parts)
 
 
 def parse_all(

@@ -90,7 +90,7 @@ public final class Executor {
     /// CGWindowListCopyWindowInfo rows (already front to back, all layers):
     /// floating panels, banners, the Dock, menus and popovers count like any
     /// window, so another app's on top of the target blocks the point. Rows
-    /// with alpha 0 are dropped. Freefall's own windows are dropped only when
+    /// with alpha 0 are dropped. Lumen's own windows are dropped only when
     /// they ignore mouse events (`ownClickThrough`, by window number), and
     /// the parts of those that still take clicks (`ownTakingClicks`, Quartz
     /// global points) go on top as blocking.
@@ -135,6 +135,10 @@ public final class Executor {
     // the field identity locally through submission, never its contents.
     var drivePID: pid_t?
     var typedField: AXNode?
+    /// The app the last drive click landed in. Some apps (ChatGPT, other
+    /// Electron apps) report no focused element at all, so a click into their
+    /// text box is the only sign of where typing goes.
+    var clickedPID: pid_t?
     var focusedNode: (pid_t) -> AXNode? = { pid in
         let app = AXNode.application(pid: pid)
         AXUIElementSetMessagingTimeout(app.element, 0.15)
@@ -144,6 +148,7 @@ public final class Executor {
     func resetDriveFocus() {
         drivePID = nil
         typedField = nil
+        clickedPID = nil
     }
 
     /// How long drive mode waits for the target to come forward after a click.
@@ -267,6 +272,7 @@ public final class Executor {
             if clicked {
                 resetDriveFocus()
                 drivePID = owner
+                clickedPID = owner
             } else if case .press(let keys) = cmd, keys.contains("tab") && keys.contains("cmd") {
                 resetDriveFocus()
             }
@@ -308,9 +314,14 @@ public final class Executor {
     func driveType(_ text: String, pid: pid_t) -> ExecOutcome {
         let deadline = Date().addingTimeInterval(frontmostWait)
         var field: AXNode?
+        var reportsFocus = false
+        var focused: AXNode?
         repeat {
             guard frontmostPID() == pid else { return focusError() }
-            if let node = focusedNode(pid), node.pid == pid, node.enabled,
+            let node = focusedNode(pid)
+            reportsFocus = reportsFocus || node != nil
+            if let node { focused = node }
+            if let node, node.pid == pid, node.enabled,
                node.isText || node.isSettable(kAXSelectedTextAttribute) {
                 field = node
                 break
@@ -318,7 +329,21 @@ public final class Executor {
             if Date() >= deadline { break }
             usleep(20_000)
         } while true
-        guard let field else { return ExecOutcome(ok: false, error: "no_text_focus", via: "none") }
+        guard let field else {
+            // The app tells macOS nothing about its focus: type where the last
+            // click in this same app put the caret. The text cannot be read
+            // back, so the result says so and the next screenshot decides.
+            if !reportsFocus, clickedPID == pid { return opaqueType(text, pid: pid) }
+            // Rich editors built on web content (Mail's message body, Notes,
+            // many web apps) report a web area or group as focused, never a
+            // text field. Type there when it is editable web content, or where
+            // the last click in this app put the caret.
+            if let focused, focused.pid == pid, !focused.isSecure,
+               focused.role == "AXWebArea" || focused.attr("AXEditableAncestor") != nil || clickedPID == pid {
+                return opaqueType(text, pid: pid)
+            }
+            return ExecOutcome(ok: false, error: "no_text_focus", via: "none")
+        }
         guard !field.isSecure else { return ExecOutcome(ok: false, error: "secure_field", via: "none") }
         let empty = (field.attr(kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue == 0
         guard let before = field.value ?? (empty ? "" : nil) else {
@@ -351,6 +376,32 @@ public final class Executor {
         }
         typedField = field
         return ExecOutcome(ok: true, via: via, postedAt: t, observed: ["text": "verified"], planned: keys ?? [])
+    }
+
+    /// Typing for apps that expose no accessibility focus. Line breaks become
+    /// Shift+Return, which adds a line in chat boxes instead of sending.
+    func opaqueType(_ text: String, pid: pid_t) -> ExecOutcome {
+        let shift = Keys.flags(for: ["shift"])
+        var keys: [OSEvent] = []
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
+        for (i, line) in lines.enumerated() {
+            if i > 0 {
+                keys += [OSEvent(.keyDown, key: "shift", flags: shift), OSEvent(.keyDown, key: "return", flags: shift),
+                         OSEvent(.keyUp, key: "return", flags: shift), OSEvent(.keyUp, key: "shift")]
+            }
+            guard let evs = Self.typingEvents(String(line).replacingOccurrences(of: "\t", with: "    ")) else {
+                return ExecOutcome(ok: false, error: "no_text_focus", via: "none")
+            }
+            keys += evs
+        }
+        guard frontmostPID() == pid else { return focusError() }
+        let t = clock.now()
+        do {
+            try postAll(keys, to: .process(pid))
+        } catch {
+            return ExecOutcome(ok: false, error: "text_unverified", via: "pid-events", postedAt: t)
+        }
+        return ExecOutcome(ok: true, via: "pid-events", postedAt: t, observed: ["text": "unverified"], planned: keys)
     }
 
     func postAll(_ evs: [OSEvent], to target: PostTarget) throws {
@@ -723,7 +774,18 @@ public final class Executor {
             ExecOutcome(ok: false, error: why, via: "none", observed: detail.map { ["detail": $0] } ?? [:])
         }
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
-        guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
+        let pid: pid_t
+        if let name = targetApp {
+            guard let p = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
+            pid = p
+        } else {
+            // Whole screen: the table was read from the app in front. Act only
+            // while that app is still in front, so a hidden window is never used.
+            guard let front = frontmostPID(), front == expected.pid else {
+                return fail("stale_target", "another app is in front")
+            }
+            pid = front
+        }
         guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
         let now = ElementReader.snapshot(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }

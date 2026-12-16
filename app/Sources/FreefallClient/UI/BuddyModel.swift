@@ -138,7 +138,7 @@ public final class BuddyModel: ObservableObject {
         labelText = text ?? s.word
         if changed {
             lastStateChange = Self.now
-            Announcer.shared.announce("Freefall is \(labelText.isEmpty ? "idle" : labelText)")
+            Announcer.shared.announce("Lumen is \(labelText.isEmpty ? "idle" : labelText)")
         }
         errorStart = s == .error ? Self.now : nil
         if s == .done { burstStart = Self.now }
@@ -151,7 +151,12 @@ public final class BuddyModel: ObservableObject {
         }
     }
 
-    public func showError(_ text: String) { set(state: .error, text: String(text.prefix(40))) }
+    /// The light turns red and the whole message shows in a bubble beside it:
+    /// a request must never fail silently (Lumen has no status pill).
+    public func showError(_ text: String) {
+        set(state: .error, text: String(text.prefix(40)))
+        bubble = Bubble(text: String(text.prefix(280)), style: .say, start: Self.now)
+    }
 
     public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
     public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
@@ -274,7 +279,9 @@ public final class BuddyModel: ObservableObject {
                 p.scale = 1
                 clickRipple(at: f.end)
             }
-        } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
+        } else if followPointer && !(holdUntil.map { t < $0 } ?? false) {
+            // Every state follows the pointer: the light leaves it only to fly
+            // to a click and comes back after landing, or holds a Guide point.
             // Critically-damped-ish spring toward pointer + rest offset.
             let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
             let k = 120.0, damp = 2 * sqrt(k) * 0.72

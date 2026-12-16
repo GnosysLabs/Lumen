@@ -47,7 +47,7 @@ def _ignore_real_codex_install(monkeypatch):
 
 @pytest.fixture
 def codex(tmp_path, monkeypatch):
-    """A `codex` executable that is the stub, plus its JSONL log. Freefall gives
+    """A `codex` executable that is the stub, plus its JSONL log. Lumen gives
     Codex a trimmed environment, so the stub's settings travel in a file the
     wrapper loads, not in environment variables."""
     if sys.platform == "win32":
@@ -659,7 +659,7 @@ async def send(ws, kind, **data):
 
 
 def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
-    """The done check: speech-free text task -> Freefall brain -> chatgpt: provider ->
+    """The done check: speech-free text task -> Lumen brain -> chatgpt: provider ->
     stub Codex app-server -> freefall_commands tool -> safety gate -> dry-run
     command for the FixtureApp client, acknowledged, task done."""
     cfg = Config(provider="chatgpt:", decider="local", codex_bin=codex.exe, data_dir=str(codex.home / "data"))

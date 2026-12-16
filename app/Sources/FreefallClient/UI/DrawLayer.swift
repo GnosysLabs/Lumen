@@ -13,12 +13,12 @@ enum DrawMetrics {
     static let cardWidth: CGFloat = 260
     static let answerWidth: CGFloat = 380
     static let answerMaxHeight: CGFloat = 420
-    /// The Freefall mark (an "F" disc) that starts every label, pill and text,
+    /// The Lumen mark (a spark in a disc) that starts every label, pill and text,
     /// so no drawn word passes for the system's or another app's. Its width
     /// with the gap after it.
     static let mark: CGFloat = 14
     static let markSpan: CGFloat = 18
-    /// The "Freefall" header line on note and answer cards.
+    /// The "Lumen" header line on note and answer cards.
     static let cardHeader: CGFloat = 20
 
     static func textSize(_ s: String, font: NSFont, width: CGFloat = 1000) -> CGSize {
@@ -294,7 +294,8 @@ enum DrawRenderer {
         mark(at: CGPoint(x: x + DrawMetrics.mark / 2, y: r.midY), disc: .white, ink: color, in: &c)
         x += DrawMetrics.markSpan + 2
         if let icon {
-            let img = c.resolve(Image(systemName: icon))
+            var img = c.resolve(Image(systemName: icon))
+            img.shading = .color(.white)  // same ink as the words, on any backdrop
             c.draw(img, in: CGRect(x: x, y: r.midY - 7, width: 14, height: 14))
             x += 18
         }
@@ -310,13 +311,27 @@ enum DrawRenderer {
                at: CGPoint(x: p.x + DrawMetrics.markSpan, y: p.y), anchor: .leading)
     }
 
-    /// The Freefall mark: a small disc with an "F", the same on every drawn word.
+    /// The Lumen mark: a small disc holding a four-point spark of light, the
+    /// same on every drawn word.
     static func mark(at p: CGPoint, disc: Color, ink: Color, in c: inout GraphicsContext) {
         let d = DrawMetrics.mark
         let r = CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)
         c.fill(Path(ellipseIn: r), with: .color(disc))
-        let f = c.resolve(Text("F").font(.system(size: 9.5, weight: .heavy, design: .rounded)).foregroundColor(ink))
-        c.draw(f, at: p)
+        // Concave four-point star: long tips on the axes, pinched waist between them.
+        let tip = d * 0.36, waist = d * 0.09
+        var star = Path()
+        for i in 0..<4 {
+            let a = Double(i) * .pi / 2
+            let t = CGPoint(x: p.x + tip * CGFloat(cos(a)), y: p.y + tip * CGFloat(sin(a)))
+            let n = Double(i + 1) * .pi / 2
+            let next = CGPoint(x: p.x + tip * CGFloat(cos(n)), y: p.y + tip * CGFloat(sin(n)))
+            let mid = (a + n) / 2
+            let ctrl = CGPoint(x: p.x + waist * CGFloat(cos(mid)), y: p.y + waist * CGFloat(sin(mid)))
+            if i == 0 { star.move(to: t) }
+            star.addQuadCurve(to: next, control: ctrl)
+        }
+        star.closeSubpath()
+        c.fill(star, with: .color(ink))
     }
 
     static func badge(_ item: DrawItem, in c: inout GraphicsContext, progress k: Double, reduce: Bool, bounds: CGRect? = nil) {
@@ -400,7 +415,7 @@ struct CardButton: View {
     }
 }
 
-/// A short glass note (`card`), headed "Freefall" like the answer card so it
+/// A short glass note (`card`), headed "Lumen" like the answer card so it
 /// never passes for a system alert or another app's.
 struct NoteCard: View {
     let text: String
@@ -410,14 +425,14 @@ struct NoteCard: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 Image(systemName: icon ?? "text.bubble.fill").foregroundStyle(accent).font(.system(size: 11, weight: .semibold))
-                Text("Freefall").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
+                Text("Lumen").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
             }
             .frame(height: DrawMetrics.cardHeader - 4)
             Text(text).font(Font(DrawMetrics.cardFont)).foregroundStyle(Theme.Palette.ink)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Freefall note: \(text)")
+        .accessibilityLabel("Lumen note: \(text)")
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .overlay(alignment: .leading) {
@@ -440,7 +455,7 @@ struct AnswerCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: icon ?? "text.bubble.fill").foregroundStyle(accent).font(.system(size: 12, weight: .semibold))
-                Text("Freefall").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
+                Text("Lumen").font(Theme.Typography.caption).foregroundStyle(Theme.Palette.ink2)
                 Spacer()
                 // Plain SwiftUI taps (no AppKit buttons): the same in the panel and in offscreen renders.
                 CardButton(title: copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", help: "Copy the answer") {
@@ -466,7 +481,7 @@ struct AnswerCard: View {
         // Belt and braces with attributed(): no URL ever opens from the card.
         .environment(\.openURL, OpenURLAction { _ in .discarded })
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Freefall's answer")
+        .accessibilityLabel("Lumen's answer")
     }
 
     var blocks: some View {

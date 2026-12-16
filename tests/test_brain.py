@@ -81,7 +81,7 @@ def test_context_carries_held_modifiers_and_confirmed_commands():
     brain, provider, backend, _ = make(scripts)
     result = asyncio.run(brain.run("select things"))
     assert result.status == "done" and result.turns == 2
-    second_ctx = provider.calls[1]["messages"][1].content
+    second_ctx = provider.calls[1]["messages"][-1].content
     assert "Held modifiers: shift" in second_ctx
     # Held keys no longer need a confirmation: only sends, deletes, payments, credentials do.
     assert "click 5 5 (ok, simulated" in second_ctx and "would ask user" not in second_ctx
@@ -94,7 +94,7 @@ def test_rejected_lines_feed_back_and_risky_commands_are_flagged():
     decider = FakeDecider({"risk": 4})
     brain, provider, backend, _ = make(scripts, decider=decider)
     result = asyncio.run(brain.run("t"))
-    ctx2 = provider.calls[1]["messages"][1].content
+    ctx2 = provider.calls[1]["messages"][-1].content
     assert "rejected 'click 99999 1'" in ctx2
     typed = [t for t in result.timings if t.command.startswith("type")][0]
     assert typed.extra["verdict"] == "confirm" and typed.extra["risk"] == 1.0
@@ -138,7 +138,7 @@ def test_step_done_verification_and_timing_table():
 def test_no_commands_produces_feedback():
     brain, provider, backend, _ = make(["I think I should click.\n", 'done "ok"\n'])
     asyncio.run(brain.run("t"))
-    assert "no valid command lines" in provider.calls[1]["messages"][1].content
+    assert "no valid command lines" in provider.calls[1]["messages"][-1].content
 
 
 def test_note_and_task_commands_update_store():
@@ -228,7 +228,7 @@ def test_done_with_low_step_done_keeps_going_in_live_mode():
     brain.cfg.dry_run = False
     result = asyncio.run(brain.run("t"))
     assert len(provider.calls) == 2
-    assert "not done yet" in provider.calls[1]["messages"][1].content
+    assert "not done yet" in provider.calls[1]["messages"][-1].content
     assert result.status == "unverified" and "no turns left" in result.error
 
 
@@ -340,7 +340,7 @@ def test_the_same_actions_three_turns_running_stop_the_run():
     assert len(provider.calls) == 3 and _clicks(backend) == 2  # the third copy never ran
     assert "click 746 519" in result.error
     # The model was told before its third turn.
-    assert "exactly the same actions as last turn: click 746 519" in provider.calls[2]["messages"][1].content
+    assert "exactly the same actions as last turn: click 746 519" in provider.calls[2]["messages"][-1].content
 
 
 def test_doing_something_different_after_the_warning_continues():
@@ -360,7 +360,7 @@ def test_a_repeated_line_is_skipped_but_the_rest_of_the_turn_runs():
     result = asyncio.run(brain.run("search cats"))
     assert result.status == "done" and _clicks(backend) == 2
     assert any(e.kind == "unicode" for e in backend.posted)
-    assert "click 746 519 (skipped: the same action already ran" in provider.calls[3]["messages"][1].content
+    assert "click 746 519 (skipped: the same action already ran" in provider.calls[3]["messages"][-1].content
 
 
 def _screen_moves_after_each_action(brain):
@@ -393,7 +393,7 @@ def test_the_same_click_that_keeps_changing_the_screen_is_not_stuck():
     _screen_moves_after_each_action(brain)
     result = asyncio.run(brain.run("finish the setup wizard"))
     assert result.status == "max_turns" and result.turns == 5 and _clicks(backend) == 5
-    assert not any("exactly the same actions" in c["messages"][1].content for c in provider.calls)
+    assert not any("exactly the same actions" in c["messages"][-1].content for c in provider.calls)
 
 
 def test_the_same_click_stops_once_the_screen_stops_changing():
@@ -415,8 +415,8 @@ def test_the_same_click_stops_once_the_screen_stops_changing():
     result = asyncio.run(brain.run("finish the setup wizard"))
     # Clicks 1-2 turn pages, click 3 changes nothing (warned), the 4th copy is skipped.
     assert result.status == "stuck" and result.turns == 4 and _clicks(backend) == 3
-    assert "exactly the same actions as last turn: click 900 700" in provider.calls[3]["messages"][1].content
-    assert not any("exactly the same actions" in c["messages"][1].content for c in provider.calls[:3])
+    assert "exactly the same actions as last turn: click 900 700" in provider.calls[3]["messages"][-1].content
+    assert not any("exactly the same actions" in c["messages"][-1].content for c in provider.calls[:3])
 
 
 def test_scrolling_that_changes_nothing_is_stuck():
@@ -443,3 +443,35 @@ def test_local_checker_rejects_an_explicitly_unverified_summary():
 
     brain, *_ = make('done "I couldn’t confirm the results."\n', decider=LocalDecider(), dry_run=False)
     assert asyncio.run(brain.run("Find a recipe")).status == "unverified"
+
+
+def test_the_planner_remembers_its_earlier_turns():
+    """Reported: each turn started blank, so the model forgot why it opened an
+    app and wandered until the turn limit. Skydive keeps one conversation."""
+    from freefall.brain.loop import SETTLED_NOTE
+
+    script = ["press cmd+l\n", 'type "codex"\n', 'done "ok"\n']
+    brain, provider, _, decider = make(script, max_turns=3)
+    decider.answers["step_done"] = 0.0  # keep going so later turns run
+    asyncio.run(brain.run("go to codex"))
+    assert len(provider.calls) >= 3
+    first, second, third = (c["messages"] for c in provider.calls[:3])
+    assert [m.role for m in first] == ["system", "user"]
+    assert [m.role for m in second] == ["system", "user", "assistant", "user"]
+    assert second[2].content == "press cmd+l" and second[1].content.startswith("Earlier turn")
+    assert SETTLED_NOTE in second[-1].content and SETTLED_NOTE not in first[-1].content
+    assert [m.content for m in third if m.role == "assistant"] == ["press cmd+l", 'type "codex"']
+    # Images go only with the newest turn.
+    assert all(c["images"] == 1 for c in provider.calls[:3])
+
+    # A new task starts with a blank history.
+    asyncio.run(brain.run("something else"))
+    assert [m.role for m in provider.calls[3]["messages"]] == ["system", "user"]
+
+
+def test_history_drops_old_element_tables():
+    from freefall.brain.loop import history_context
+
+    ctx = 'Task: x\nElements of Notes (accessibility):\n#1 button "A" @1,1\n#2 field "B" @2,2\nHeld modifiers: none'
+    out = history_context(ctx)
+    assert "#1 button" not in out and "Held modifiers: none" in out and "Elements: (listed in that turn)" in out

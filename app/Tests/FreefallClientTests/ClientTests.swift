@@ -65,10 +65,15 @@ import Testing
     @Test func elementCommandsAreRefusedOutsideTheTargetApp() {
         let node = AXNode.application(pid: 1)  // launchd: never acted on, only its pid is read
         let snap = ElementSnapshot(role: "AXButton", name: "Send", frame: [0, 0, 10, 10], enabled: true, pid: 1)
-        // No target app: no element command runs, in any mode (Guide refuses it before looking).
+        // Whole screen (no target app): the table came from the app in front, so
+        // once another app is in front its elements are refused, in any mode
+        // (Guide refuses it before looking).
         for mode in InputMode.allCases {
-            let out = Executor(mode: mode).executeElement(.pressElement(n: 1), node: node, expected: snap, mapping: nil)
-            #expect(!out.ok && out.error == (mode == .guide ? Executor.guideRefusal : "no_target_app") && out.planned.isEmpty)
+            let ex = Executor(mode: mode)
+            ex.frontmostPID = { 999 }
+            let out = ex.executeElement(.pressElement(n: 1), node: node, expected: snap, mapping: nil)
+            #expect(!out.ok && out.error == (mode == .guide ? Executor.guideRefusal : "stale_target") && out.planned.isEmpty)
+            #expect(ex.postedCount == 0)
         }
         // The element belongs to another process than the target: refused before any AX read or action.
         let finder = Executor(mode: .background, targetApp: "com.apple.finder")
@@ -259,7 +264,7 @@ import Testing
         // Below the target's menu, another app's window still refuses outside it.
         #expect(refused([row(target, layer: 101, 450, 150, 150, 200), row(other, layer: 0, 0, 0, 800, 600), base], 300, 300))
 
-        // Freefall's own windows: skipped only when they ignore mouse events.
+        // Lumen's own windows: skipped only when they ignore mouse events.
         let overlay = [row(own, layer: 1000, 0, 0, 800, 600, number: 42), base]
         #expect(!refused(overlay, 200, 200, clickThrough: [42]))
         #expect(refused(overlay, 200, 200))
@@ -301,7 +306,7 @@ import Testing
     }
 
     /// The blocker is the first window under the point, including
-    /// Freefall's own pill, and a window without an owner name still reads.
+    /// Lumen's own pill, and a window without an owner name still reads.
     @Test func offTargetNamesTheFirstWindowUnderThePoint() {
         let info = [row(600, layer: 3, 150, 150, 100, 80, name: "Slack"), row(601, layer: 0, 120, 120, 300, 200, name: "Mail"),
                     row(602, layer: 0, 400, 380, 50, 50), row(500, layer: 0, 100, 100, 400, 300, name: "FixtureApp")]

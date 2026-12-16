@@ -32,6 +32,8 @@ from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, SessionBrain, WireGate, WireSink, scripted
 
+MAX_OPEN_APPS = 40  # client.state.open_apps the planner is told about
+MAX_APP_NAME = 80
 HEADER = struct.Struct(">BdI")
 MODES = {"dry-run", "background", "drive", "guide"}
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
@@ -118,6 +120,17 @@ def _point(value):
     if type(x) not in (int, float) or type(y) not in (int, float) or not (math.isfinite(x) and math.isfinite(y)):
         return None
     return {"x": float(x), "y": float(y)}
+
+
+def brain_progress(line: str) -> None:
+    """The planner's progress for brain.log: each turn, the verb of each
+    command, model errors and ignored prose. Never typed text or targets."""
+    if line.startswith("cmd "):
+        parts = line.split()
+        if len(parts) >= 3:
+            log(f"planner {parts[1]} {parts[2]}")
+    elif line.startswith(("turn ", "provider error", "rejected:", "model prose", "ignored after done", "step_done", "not done yet", "done refused", "done kept")):
+        log("planner " + line.split(":", 1)[0] if line.startswith(("rejected", "model prose")) else "planner " + line[:300])
 
 
 def log(line: str) -> None:
@@ -217,6 +230,9 @@ class Session:
         # the app with memory.set. Held in this session only, never written
         # here; it reaches only the planner prompt.
         self.memory = ""
+        # A task paused by `ask` (waiting for the user to sign in, choose...):
+        # the user's next request is their answer and resumes it.
+        self.waiting = None
         self.user_tasks = set()  # task ids the user started in the app (origin "user")
         self.displays = {}  # display id -> session.create display info (origin, size in points)
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
@@ -414,6 +430,8 @@ class Session:
             text = ""
             if heard_speech(pcm, 24000):
                 stt = self.mac_whisper or make_stt(self.cfg.stt, self.cfg)
+                if stt is self.mac_whisper:
+                    stt.names = [a for a in self.state.get("open_apps") or [] if isinstance(a, str)][:40]
                 text = await stt.transcribe(pcm, 24000)
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
@@ -447,7 +465,7 @@ class Session:
         except Exception as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]  # local only, for logs and benches
             if split_spec(self.cfg.stt)[0] == MacWhisper.name:
-                log(f"Whisper voice request failed ({type(exc).__name__})")
+                log(f"Whisper voice request failed ({self.last_error})")
                 await self.emit("error", code="audio", message="Whisper request failed. Check Voice settings and try again.")
             else:
                 await self.emit("error", code="audio", message="Cannot transcribe or start task")
@@ -478,7 +496,7 @@ class Session:
                     await self.emit(
                         "error",
                         code="audio",
-                        message=f"That push to talk ran past {MAX_TALK_S} s, the most Freefall transcribes at a "
+                        message=f"That push to talk ran past {MAX_TALK_S} s, the most Lumen transcribes at a "
                         "time. Nothing was sent. Say it in shorter parts, or type it.",
                     )
                     return
@@ -501,6 +519,16 @@ class Session:
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
                     raise ValueError("invalid held keys")
+                d = {**d}
+                apps = d.pop("open_apps", None)
+                self.state.pop("open_apps", None)
+                # Other apps' names only on the whole screen: never with a target app.
+                if (
+                    not self.target_app
+                    and isinstance(apps, list)
+                    and all(isinstance(a, str) for a in apps)
+                ):
+                    self.state["open_apps"] = [a[:MAX_APP_NAME] for a in apps[:MAX_OPEN_APPS] if a.strip()]
                 self.state.update(d)
                 if "drive_consent" in d:
                     self.consent = d["drive_consent"] is True
@@ -544,10 +572,11 @@ class Session:
             case "ax.result":
                 self.resolve(d["query_id"], d)
             case "ax.elements":
-                # Only from a client bound to one target app: its tables hold
-                # that app's elements and nothing else (PROTOCOL.md).
-                if not self.target_app or self.local:
-                    raise ValueError("element tables need a client with a target app")
+                # With a target app the table holds that app's elements only; on
+                # the whole screen, those of the app in front, which the frame
+                # already shows (PROTOCOL.md). Never from the local runner.
+                if self.local:
+                    raise ValueError("element tables need the Lumen app client")
                 self.elements.receive(d)
             case "task.activate" | "task.dismiss" | "task.finish":
                 key = int(d["task_id"])
@@ -641,9 +670,9 @@ class Session:
             clock=self.clock,
             tasks=self.tasks,
             gate=WireGate(self, decision),
-            printer=lambda _: None,
+            printer=brain_progress,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
-            elements=self.elements if self.target_app and not self.local else None,
+            elements=None if self.local else self.elements,
             telemetry=self.telemetry,
             config=BrainConfig(
                 dry_run=self.mode == "dry-run",
@@ -719,6 +748,10 @@ class Session:
         self.idle()
         if not text.strip():
             raise ValueError("empty task")
+        resume = self.waiting if user and key is None and provider is None else None
+        self.waiting = None
+        if resume:
+            return self.resume(resume, text, mode, decider)
         self.validate_mode(mode or self.mode)
         # Instant commands ("scroll down", "next tab", ...) run without a model.
         # A task re-activated from the list or sent to a named provider is
@@ -743,6 +776,27 @@ class Session:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
         if user:
             self.user_tasks.add(t.id)
+        self.stopped.discard(t.id)
+        self.current = t.id
+        self.job = asyncio.create_task(self.plan(b, t))
+        return self.describe(t)
+
+    def resume(self, w, reply, mode=None, decider=None):
+        """Continue a paused task with the user's answer and its earlier turns."""
+        previous = self.mode
+        self.mode = mode or w["mode"] or self.mode
+        try:
+            b = self.brain(None, decider, planning=True)
+        except Exception:
+            self.mode = previous
+            raise
+        b.carry_history = w["history"]
+        b.hints.append(
+            f'You paused this task and asked the user: "{w["asked"][:300]}". They answered: "{reply[:300]}". '
+            "Continue the original task from the current screen; check that the problem is resolved first."
+        )
+        t = self.tasks.add(w["task"], activate=True)
+        self.user_tasks.add(t.id)
         self.stopped.discard(t.id)
         self.current = t.id
         self.job = asyncio.create_task(self.plan(b, t))
@@ -781,6 +835,9 @@ class Session:
                 self.remember(t, outcome)
             # "asked": the model put a question to the user (spoken as a say
             # line); the user answers with a new request. Not a failure.
+            if result.status == "asked":
+                self.waiting = {"task": t.title, "history": list(b._history), "asked": result.summary or "",
+                                "mode": self.mode}
             if result.status in ("done", "asked"):
                 self.tasks.note(result.summary or result.status, t.id)
             else:
@@ -799,7 +856,7 @@ class Session:
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks()
-        await self.label("Listening")
+        await self.label("Waiting for you" if self.waiting else "Listening")
 
     async def task_crashed(self, t, exc: Exception) -> None:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""
@@ -812,11 +869,11 @@ class Session:
     # ------------------------------------------------------- instant commands
     INSTANT_ERRORS = {
         "open_not_found": "no app or folder by that name",
-        "accessibility_required": "allow Freefall in System Settings → Privacy & Security → Accessibility",
+        "accessibility_required": "allow Lumen in System Settings → Privacy & Security → Accessibility",
         "app_not_active": "the requested app did not come to the front",
         "focus_changed": "focus changed before input could be sent",
         "no_text_focus": "no editable field had focus",
-        "secure_field": "Freefall cannot type in a password field",
+        "secure_field": "Lumen cannot type in a password field",
         "unreadable_field": "the app did not expose its text field to macOS",
         "text_unverified": "the text could not be verified, so nothing was submitted",
         "off_target_app": "this session only acts in its target app",
@@ -853,7 +910,7 @@ class Session:
                 await self.fresh()
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
-                    raise instant.InstantError("No screen frame yet: Freefall needs Screen Recording to act.")
+                    raise instant.InstantError("No screen frame yet: Lumen needs Screen Recording to act.")
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 b = self.brain(decider=decider, model=NoModel())
                 await self.publish_tasks()
@@ -873,7 +930,14 @@ class Session:
                         else "stopped"
                     )
                 )
-                why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
+                code = why.split(":")[0]
+                if intent.kind == "open" and code in ("open_not_found", "no_target_app", "app_not_active"):
+                    # No app by that name ("open Reddit"): the planner opens the
+                    # site or finds what was meant. Never drop the request.
+                    self.stopped.discard(t.id)
+                    self.tasks.note("no app by that name; planning it", t.id)
+                    return await self.plan(self.brain(None, decider, planning=True), t)
+                why = self.INSTANT_ERRORS.get(code, why)
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
         except instant.InstantError as exc:
             self.stopped.add(t.id)
@@ -1022,7 +1086,7 @@ class Session:
             self.acting = False
 
     async def insert_answer(self, text):
-        """Type an answer Freefall gave into the focused field: one `type`
+        """Type an answer Lumen gave into the focused field: one `type`
         line through the same path as MCP act (safety gate, current mode,
         client acknowledgement). Runs as the session job so Stop cancels it."""
         if not isinstance(text, str):
@@ -1060,6 +1124,7 @@ class Session:
 
     async def stop(self, notify=True):
         self.stopping = True
+        self.waiting = None  # Stop also drops a task paused for the user
         self.audio.clear()
         self.audio_overflow = False
         if self.live is not None:

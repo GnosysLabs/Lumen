@@ -270,7 +270,7 @@ def test_copy_sends_the_region_of_the_frame_as_a_picture(monkeypatch):
             img = Image.open(BytesIO(base64.b64decode(c["image"]["png"])))
             assert img.format == "PNG" and img.size == (50, 40) == (c["image"]["width"], c["image"]["height"])
             await ack(ws, c)
-            # The user's clipboard was replaced: Freefall says so.
+            # The user's clipboard was replaced: Lumen says so.
             assert (await until(ws, "say"))["text"] == CLIPBOARD_NOTICE
             await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
             await until(ws, "task.updated", state="done")
@@ -313,3 +313,133 @@ def test_drive_refocuses_after_no_write_but_never_repeats_uncertain_text(monkeyp
 
     asyncio.run(run())
     assert len(seen) == 2 and "No text was entered" in seen[1][1]
+
+
+def test_missing_app_hint_never_suggests_another_app():
+    from freefall.server.dispatch import RECOVERY_HINTS
+
+    hint = RECOVERY_HINTS["open_not_found"]
+    assert "already open" not in hint and "Never use a different app" in hint
+
+
+@pytest.mark.parametrize("mode", ["drive", "background"])
+def test_codex_opens_the_chatgpt_app_that_holds_it(monkeypatch, mode):
+    """Reported: "go to codex" with ChatGPT open. No Codex.app exists; Codex is in ChatGPT."""
+    seen = []
+    planner(monkeypatch, [['open "Codex"'], ['done "in Codex"']], seen)
+
+    async def run():
+        async with client(mode, platform="macos", drive_consent=True) as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="go to codex and start a task")
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            assert first["line"] == 'open "Codex"'
+            await refuse(ws, first, "open_not_found")
+            second = (await until(ws, "computer.commands"))["cmds"][0]
+            assert second["line"] == 'open "ChatGPT"' and second["cmd_id"] != first["cmd_id"]
+            await ack(ws, second)
+            last = (await until(ws, "computer.commands"))["cmds"][0]
+            assert last["line"] == 'done "in Codex"'
+            await ack(ws, last)
+            await until(ws, "task.updated", state="done")
+            assert not s.stopped
+
+    asyncio.run(run())
+    system, _ = seen[0]
+    assert "Codex is in the ChatGPT app" in system
+    assert "Codex is part of the ChatGPT app" in seen[1][1]
+
+
+def test_an_unknown_missing_app_is_not_swapped_for_another():
+    from freefall.brain.loop import host_app
+
+    assert host_app("Codex") == "ChatGPT" and host_app("codex app") == "ChatGPT"
+    assert host_app("Claude") is None and host_app("Notes") is None
+
+
+def test_open_apps_reach_the_planner_so_it_can_find_codex_in_chatgpt(monkeypatch):
+    seen = []
+    planner(monkeypatch, [['done "x"']], seen)
+
+    async def run():
+        async with client("background", platform="macos") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "client.state", held=[], frontmost_app="Claude", pointer=dict(x=1, y=1),
+                       open_apps=["ChatGPT", "Claude", "Finder"])
+            await asyncio.sleep(0.05)
+            await send(ws, "input.text.append", text="go to codex")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, c)
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    system, context = seen[0]
+    assert '"open_apps": ["ChatGPT", "Claude", "Finder"]' in context
+    assert "open_apps lists the apps running now" in system
+
+
+def test_open_apps_never_kept_in_a_single_app_session(monkeypatch):
+    async def run():
+        async with client("background", platform="macos", target_app="Notes") as (ws, s):
+            await send(ws, "client.state", held=[], frontmost_app="Notes", pointer=dict(x=1, y=1),
+                       open_apps=["ChatGPT", "Notes"])
+            await asyncio.sleep(0.05)
+            assert "open_apps" not in s.state
+
+    asyncio.run(run())
+
+
+def test_a_blocked_task_asks_the_user_then_resumes_with_their_answer(monkeypatch):
+    """Reported: App Store Connect needed a sign-in and the task just stopped.
+    The planner asks the user to fix it; their next words resume the same task."""
+    seen = []
+    planner(monkeypatch, [['ask "Please sign in to App Store Connect, then say continue."'], ['done "opened Orien"']], seen)
+
+    async def run():
+        async with client("background", platform="macos") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="open my Orien app in App Store Connect")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert "sign in to App Store Connect" in c["line"]
+            await ack(ws, c)
+            for _ in range(100):
+                if s.waiting:
+                    break
+                await asyncio.sleep(0.02)
+            assert s.waiting and s.waiting["task"] == "open my Orien app in App Store Connect"
+            await send(ws, "input.text.append", text="ok I'm logged in, continue")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"].startswith("done")
+            await ack(ws, c)
+            for _ in range(100):
+                if len(seen) >= 2 and s.current is None:
+                    break
+                await asyncio.sleep(0.02)
+            assert s.waiting is None
+
+    asyncio.run(run())
+    assert len(seen) >= 2
+    _, resumed = seen[1]
+    assert "They answered: \"ok I'm logged in, continue\"" in resumed
+    assert "Task: open my Orien app in App Store Connect" in resumed
+
+
+def test_open_with_no_such_app_goes_to_the_planner_instead_of_being_dropped(monkeypatch):
+    """Reported: "open Reddit" three times, nothing happened. The instant open
+    found no app called Reddit and stopped silently; the planner opens the site."""
+    seen = []
+    planner(monkeypatch, [['open "Safari"', 'done "opened"']], seen)
+
+    async def run():
+        async with client("background", platform="macos") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "input.text.append", text="Open Reddit.")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == 'open "Reddit"'
+            await refuse(ws, c, "open_not_found")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == 'open "Safari"'
+
+    asyncio.run(run())
+    assert seen and "Task: Open Reddit." in seen[0][1]
+    assert "opens in a web browser" in seen[0][0]

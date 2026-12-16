@@ -4,7 +4,7 @@ import FreefallCore
 
 /// Listen-only CGEventTap: tells the session when the user touches the mouse
 /// or keyboard (stop, NACK) and when Esc is pressed twice (stop everything).
-/// It never modifies or blocks events. Events Freefall posts carry
+/// It never modifies or blocks events. Events Lumen posts carry
 /// `Freefall.eventTag` and are ignored.
 public final class UserInputTap {
     public var onDecision: ((InputArbiter.Decision, ObservedInput) -> Void)?

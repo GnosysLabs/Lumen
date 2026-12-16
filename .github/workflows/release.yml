@@ -223,6 +223,6 @@ jobs:
           d=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
           case "$d" in
             true) gh release upload "$TAG" assets/* --clobber ;;
-            none) gh release create "$TAG" assets/* --draft --verify-tag --generate-notes --title "Freefall $TAG" ;;
+            none) gh release create "$TAG" assets/* --draft --verify-tag --generate-notes --title "Lumen $TAG" ;;
             *) echo "::error::$TAG is already published; not uploading"; exit 1 ;;
           esac

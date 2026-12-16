@@ -145,7 +145,7 @@ final class AppState: ObservableObject {
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
-    /// on). Off: Freefall never asks. Sent to the brain in session.create.
+    /// on). Off: Lumen never asks. Sent to the brain in session.create.
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
     @Published var countdown: Int {
         didSet {
@@ -182,7 +182,7 @@ final class AppState: ObservableObject {
     /// mode, only `privateApp`'s windows.
     @Published var captureMode: CaptureMode { didSet { defaults.set(captureMode.rawValue, forKey: "captureMode"); captureChanged(oldValue != captureMode) } }
     @Published var privateApp: String { didSet { defaults.set(privateApp, forKey: "privateApp"); captureChanged(oldValue != privateApp && captureMode == .app) } }
-    /// The companies the user accepted in the disclosure (what Freefall
+    /// The companies the user accepted in the disclosure (what Lumen
     /// sends, and to whom). Stored as a set, so turning Live on or switching
     /// the model to a company not in it asks again before any frame or audio
     /// goes there.
@@ -205,7 +205,7 @@ final class AppState: ObservableObject {
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
     /// Settings > Startup: check GitHub for a signed newer release once a day.
     /// Off by default: until it is on, or the user clicks "Check for Updates...",
-    /// Freefall makes no update request. It only tells; it never downloads by itself.
+    /// Lumen makes no update request. It only tells; it never downloads by itself.
     @Published var updateDaily: Bool { didSet { defaults.set(updateDaily, forKey: "updateDailyCheck") } }
     /// Set by the update controller: one line in the popover when the daily check found a release.
     @Published var updateNote: String?
@@ -251,7 +251,7 @@ final class AppState: ObservableObject {
     /// "Play a test reply" (onboarding and Settings > Voice): one fixed line in
     /// the picked voice. No microphone, no brain. The cloud voice sends only
     /// this line to OpenAI, and only with its key saved; otherwise it plays on this Mac.
-    static let testReplyText = "Hi, I'm Freefall. Hold the talk keys and tell me what to do."
+    static let testReplyText = "Hi, I'm Lumen. Hold the talk keys and tell me what to do."
     var testVoice: SpeechEngine?
 
     func playTestReply(_ text: String = AppState.testReplyText) {
@@ -286,7 +286,7 @@ final class AppState: ObservableObject {
     var workingOpenShortcut: Shortcut? { openShortcutNote == nil ? companion.open : nil }
     /// Set on the launch where a saved ⌃Space was changed to ⌃⇧Space.
     @Published var talkMovedNote: String?
-    /// The latest answer Freefall gave in words (Copy / Insert).
+    /// The latest answer Lumen gave in words (Copy / Insert).
     @Published var answer: String?
     @Published var answerNote: String?
     let memory: MemoryStore
@@ -421,7 +421,7 @@ final class AppState: ObservableObject {
         for i in tasks.indices where tasks[i].state == "active" {
             tasks[i].state = "stopped"
             tasks[i].ended = tasks[i].started
-            tasks[i].notes.append("Freefall closed before this task finished.")
+            tasks[i].notes.append("Lumen closed before this task finished.")
         }
         // Before the set existed a plain flag was stored. An old `true`
         // counts as accepted for the current recipients (Live off): turning
@@ -516,7 +516,7 @@ final class AppState: ObservableObject {
                              active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal || (localDictation && !live))
     }
 
-    /// Apps Private mode can share: running apps with a Dock icon, not Freefall.
+    /// Apps Private mode can share: running apps with a Dock icon, not Lumen.
     static func shareableApps() -> [String] {
         let own = ProcessInfo.processInfo.processIdentifier
         let names = NSWorkspace.shared.runningApplications
@@ -810,7 +810,7 @@ final class AppState: ObservableObject {
             self.requestError = e.message
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
-        s.events.log = { NSLog("Freefall: %@", $0) }
+        s.events.log = { NSLog("Lumen: %@", $0) }
         status = .connecting
         session = s
         s.start()
@@ -1223,10 +1223,10 @@ final class AppState: ObservableObject {
             case "app_not_active": s.text = "The requested app didn’t come to the front."
             case "focus_changed": s.text = "Focus changed. Stopped before sending input."
             case "no_text_focus": s.text = "No editable field had focus."
-            case "secure_field": s.text = "Freefall won’t type into a password field."
+            case "secure_field": s.text = "Lumen won’t type into a password field."
             case "unreadable_field": s.text = "This field doesn’t expose its text to macOS."
             case "text_unverified": s.text = "Couldn’t verify the text. Stopped before submitting."
-            case "accessibility_required": s.text = "Allow Freefall in System Settings → Privacy & Security → Accessibility."
+            case "accessibility_required": s.text = "Allow Lumen in System Settings → Privacy & Security → Accessibility."
             case "stale_target": s.text = "Target changed. Skipped for safety."
             case "no_target_app": s.text = "Couldn’t find the target app."
             case "no_frame_mapping": s.text = "Waiting for a screen image."

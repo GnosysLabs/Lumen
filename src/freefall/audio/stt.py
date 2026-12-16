@@ -361,6 +361,7 @@ class MacWhisper:
 
     def __init__(self, executable: str):
         self.executable = executable
+        self.names: list[str] = []  # app names on screen, so Whisper spells them right (Orien, not Orion)
 
     @classmethod
     def fallback(cls, cfg: Config) -> MacWhisper | None:
@@ -390,6 +391,7 @@ class MacWhisper:
         wav = pcm_to_wav(audio.ljust(LOCAL_RATE * 3, b"\0"), LOCAL_RATE)
         proc = await asyncio.create_subprocess_exec(
             self.executable, "-m", str(self.model), "-l", "en", "-nt", "-np", "-otxt", "-of", "-", "-f", "-",
+            *(["--prompt", "Apps: " + ", ".join(self.names)[:400] + "."] if self.names else []),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             env={"HOME": str(Path.home()), "PATH": "/usr/bin:/bin"},
         )

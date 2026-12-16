@@ -444,7 +444,7 @@ pub mod tests {
                 obj(":1.5", "/w"),
                 "frame",
                 23,
-                "Freefall Fixture",
+                "Lumen Fixture",
                 [100, 100, 400, 300],
                 vec![
                     obj(":1.5", "/name"),

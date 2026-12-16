@@ -3,6 +3,7 @@
 import base64
 import json
 import uuid
+from pathlib import Path
 from io import BytesIO
 
 from PIL import Image
@@ -216,24 +217,65 @@ class WireSink(Executor):
 RECOVERY_HINTS = {
     "no_target_app": 'no app is receiving input yet. Write open "App name" for the app you need, or click '
     "inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
-    "open_not_found": "no app or folder has that name on this computer. Use the exact app name, or do the job "
-    "in an app that is already open.",
+    "open_not_found": "no app or folder has exactly that name on this computer. Speech recognition often mishears "
+    "names (Orion for Orien), so pick the app whose name sounds like it from open_apps or the close names below "
+    "and open it by its exact name. Do not swap in an unrelated app.",
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say what you need them to share.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
 }
-MAX_RECOVERIES = 2  # refusals in a row before the task stops
+MAX_RECOVERIES = 3  # failed actions in a row before the task stops
+
+# Failures no other attempt can fix: a missing macOS permission or a password
+# field. Everything else goes back to the planner with the new screenshot, as
+# Skydive does, instead of ending the task on the first failed action.
+FATAL_ERRORS = frozenset({"accessibility_required", "secure_field", "screen_recording_required"})
+
+
+def installed_apps() -> list[str]:
+    """App names in the usual macOS folders (names only, for matching)."""
+    names: set[str] = set()
+    for d in (Path("/Applications"), Path("/System/Applications"), Path.home() / "Applications",
+              Path("/Applications/Utilities"), Path("/System/Applications/Utilities")):
+        try:
+            names.update(p.stem for p in d.iterdir() if p.suffix == ".app")
+        except OSError:
+            pass
+    return sorted(names)
+
+
+def close_app_names(name: str, candidates: list[str], n: int = 4) -> list[str]:
+    """Names that sound or look like `name`: misheard speech, a missing word."""
+    import difflib
+
+    want = name.lower().removesuffix(".app").strip()
+    if not want:
+        return []
+    by_lower = {c.lower(): c for c in candidates if c}
+    hits = difflib.get_close_matches(want, list(by_lower), n=n, cutoff=0.5)
+    # "Orion" also matches "Orien Wallet": compare with each word of longer names.
+    for low, c in by_lower.items():
+        if low not in hits and any(difflib.SequenceMatcher(None, want, w).ratio() >= 0.75 for w in low.replace("-", " ").split()):
+            hits.append(low)
+    return [by_lower[h] for h in hits[:n]]
 
 
 def recoverable(error, mode):
-    """The planner hint for a client refusal it may recover from, else None."""
+    """The planner hint for a failed action it may recover from, else None."""
     if mode == "drive" and error == "no_text_focus":
         return ("No text was entered. Look at the new screen, open a document or window if needed, "
                 "and focus the intended editable field before typing. Do not ask the user to type.")
-    if not isinstance(error, str) or mode not in ("background", "dry-run"):
+    if not isinstance(error, str):
         return None
-    return RECOVERY_HINTS.get(error.split(":")[0].strip())
+    code = error.split(":")[0].strip()
+    if code in FATAL_ERRORS or (mode == "guide" and code not in RECOVERY_HINTS):
+        return None
+    return RECOVERY_HINTS.get(code) or (
+        "that action failed and the rest of that reply was skipped. It may have partly taken effect: check the new "
+        "screenshot. Try a different way (for example click the field with click X Y, then type, or use another "
+        "element); do not repeat the same line."
+    )
 
 
 BROWSERS = frozenset({
@@ -252,7 +294,8 @@ def address_text(cmd, session):
     if session.held or session.state.get("held"):
         return None
     shortcut = parse_line(raw)
-    if not isinstance(shortcut, Command) or shortcut.args.get("keys") != ["cmd", "l"]:
+    # cmd+l focuses the address bar; cmd+t opens a new tab with it focused.
+    if not isinstance(shortcut, Command) or shortcut.args.get("keys") not in (["cmd", "l"], ["cmd", "t"]):
         return None
     text = cmd.args["text"].removesuffix("\n")
     return text if text.strip() and text.isprintable() else None
@@ -340,6 +383,10 @@ class SessionBrain(Brain):
                 if error == "no_text_focus":
                     self._focus_retries += 1
                     await s.ring.wait_for(lambda f: f.seq > frame.seq, 0.5)
+                if error.startswith("open_not_found") and isinstance(cmd.args.get("text"), str):
+                    pool = list(s.state.get("open_apps") or []) + ([] if s.target_app else installed_apps())
+                    if close := close_app_names(cmd.args["text"], list(dict.fromkeys(pool))):
+                        hint += " Close names here: " + ", ".join(f'"{c}"' for c in close) + "."
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
                 if timing.extra.get("not_confirmed"):
@@ -374,6 +421,12 @@ class SessionBrain(Brain):
                     {"cmd", "t"}, {"cmd", "n"}, {"cmd", "l"}, {"cmd", "f"},
                 ):
                     self._focus_change = (s.clock.now(), 0.4)
+
+    async def _new_command(self):
+        s = self.executor.s
+        s.serial += 1
+        s.cmd_id = f"c_{s.serial:012d}"
+        await s.emit("computer.safety.started", cmd_id=s.cmd_id)
 
     async def report(self, timing):
         c = timing.clocks()

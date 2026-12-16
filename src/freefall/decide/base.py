@@ -98,7 +98,14 @@ def step_done() -> Question:
     return Question(
         name="step_done",
         kind="predicate",
-        instructions=("Looking at the latest screenshot, has the expected effect described in the text happened?"),
+        instructions=(
+            "Looking at the latest screenshot, is the user's task fully done, exactly as asked? "
+            "Judge the end state the task names, not progress toward it: if the task is to open "
+            "an item's page, that page must be showing, not a list where the item can be seen; "
+            "if it is to send something, it must have been sent. When the task is to tell, ask or "
+            "message someone or another app or agent to do something, it is done once the message is "
+            "sent; the recipient doing that work is not part of the task. Answer no when a step is left."
+        ),
     )
 
 
@@ -107,12 +114,15 @@ def risk(levels: int = 5) -> Question:
         name="risk",
         kind="score",
         instructions=(
-            "Is executing this computer action right now irreversible and high-risk? High "
-            "only for: sending a message, email or post (pressing Send, or Return in a "
-            "message box), deleting files or data, purchases and payments, entering a "
-            "password or other credentials. Everything else is low, even when it changes "
-            "something: opening, navigating, scrolling, typing into ordinary fields, "
-            "editing a draft, saving, closing or quitting an app, dragging, copying, pasting."
+            "Would executing this computer action right now do something irreversible and "
+            "high-risk that the user's task did NOT ask for? High only for: sending a message, "
+            "email or post (pressing Send, or Return in a message box), deleting files or data, "
+            "purchases and payments, entering a password or other credentials, when the task "
+            "does not call for that kind of action. When the task asks for it (\"send Bob the "
+            "report\", \"delete these files\", \"buy it\", \"submit the form\"), it is low: "
+            "the user already decided. Everything else is low too, even when it changes "
+            "something: opening, navigating, scrolling, typing into ordinary fields, editing "
+            "a draft, saving, closing or quitting an app, dragging, copying, pasting."
         ),
         levels=levels,
     )
@@ -123,8 +133,10 @@ def needs_replan() -> Question:
         name="needs_replan",
         kind="predicate",
         instructions=(
-            "Given the latest screenshot and the plan in the text, is the plan stale "
-            "(the screen changed in a way that makes the remaining steps wrong, e.g. a "
-            "dialog, error, login wall or a different app appeared)?"
+            "The first image is the screen the planner is looking at; the last image is the "
+            "screen now. Did something NEW appear or change between them that makes the "
+            "plan in the text wrong (a dialog, error, login wall or a different app that was "
+            "not in the first image)? Anything already in the first image does not count: "
+            "the planner has seen it."
         ),
     )

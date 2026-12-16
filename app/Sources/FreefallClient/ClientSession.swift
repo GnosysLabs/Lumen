@@ -29,7 +29,7 @@ public struct SessionConfig {
     public var flyToTargets = true
     /// Stop a running command when the user touches the mouse or keyboard.
     /// nil = by mode: on for drive and dry-run, off for background (the user
-    /// keeps working while Freefall acts inside another app; Esc twice still
+    /// keeps working while Lumen acts inside another app; Esc twice still
     /// stops everything).
     public var interruptOnUserInput: Bool? = nil
     /// Guide never acts, so the user's own clicks (following the pointer)
@@ -506,20 +506,23 @@ public final class ClientSession {
     // MARK: element tables (ax.elements)
 
     var tables = ElementTableStore<AXNode>()
-    var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int])?
+    var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int], pid: pid_t?)?
     var readingElements = false
     var pendingElements: (seq: UInt32, mapping: Mapping)?
     public private(set) var elementReads: [Double] = []  // ms per table read, for logs and benches
 
-    /// After each frame, read the target app's element table for it and send
-    /// it when it changed (else a short `unchanged` note, so the brain knows
-    /// the table it has still holds for this frame). Only with a target app:
-    /// the table holds that app's elements and nothing else (in Private mode,
-    /// of the process instance the capture is bound to). One read at a time;
-    /// the newest frame waiting goes next.
+    /// After each frame, read an element table for it and send it when it
+    /// changed (else a short `unchanged` note, so the brain knows the table it
+    /// has still holds for this frame). With a target app the table holds that
+    /// app's elements and nothing else (in Private mode, of the process
+    /// instance the capture is bound to). On the whole screen it holds the
+    /// elements of the app in front, which the frame already shows; elements
+    /// outside the frame are dropped. One read at a time; the newest frame
+    /// waiting goes next.
     func refreshElements(seq: UInt32, mapping: Mapping) {
-        guard config.targetApp != nil, !stopped else { return }
+        guard !stopped else { return }
         let bound = capturer?.bound
+        if config.targetApp == nil && config.isPrivate { return }
         if config.isPrivate && bound == nil { return }
         if readingElements {
             pendingElements = (seq, mapping)
@@ -530,14 +533,18 @@ public final class ClientSession {
         axWork.async { [weak self] in
             let t0 = Date()
             let app = AXSearch.app(target: target, bound: bound)
+            if let pid = app?.processIdentifier { ElementReader.enableAccessibility(pid: pid) }
             let (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
+            let appName = app?.localizedName
+            let pid = app?.processIdentifier
             let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.readingElements = false
                 self.elementReads.append(ms)
                 if self.elementReads.count > 200 { self.elementReads.removeFirst(100) }
-                self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated)
+                self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated,
+                                  app: target ?? appName, pid: pid)
                 if let next = self.pendingElements {
                     self.pendingElements = nil
                     self.refreshElements(seq: next.seq, mapping: next.mapping)
@@ -546,17 +553,18 @@ public final class ClientSession {
         }
     }
 
-    func publishTable(seq: UInt32, mapping: Mapping, entries: [ElementEntry<AXNode>], truncated: Bool) {
+    func publishTable(seq: UInt32, mapping: Mapping, entries: [ElementEntry<AXNode>], truncated: Bool,
+                      app: String? = nil, pid: pid_t? = nil) {
         guard connection.isOpen else { return }
         let size = [mapping.shotW, mapping.shotH]
-        if let last = lastTable, last.size == size, ElementOrdering.sameTable(last.entries, entries) {
+        if let last = lastTable, last.size == size, last.pid == pid, ElementOrdering.sameTable(last.entries, entries) {
             send(EventType.axElements, AXElements(table: last.id, frameSeq: seq, frame: size, elements: nil, unchanged: true))
             return
         }
         let id = tables.add(entries)
-        lastTable = (id, entries, size)
+        lastTable = (id, entries, size, pid)
         send(EventType.axElements, AXElements(table: id, frameSeq: seq, frame: size, elements: entries.map(\.info),
-                                              truncated: truncated ? true : nil))
+                                              truncated: truncated ? true : nil, app: app))
     }
 
     /// The frontmost app name the brain may see (it goes into the planner's
@@ -568,6 +576,23 @@ public final class ClientSession {
         return name
     }
 
+    /// Most apps the brain is told about (client.state.open_apps).
+    static let maxOpenApps = 40
+
+    /// What is running, so the planner can work out which app holds what the
+    /// user named ("go to Codex" -> the ChatGPT app that is open). Apps with a
+    /// Dock icon only, not Lumen itself, sorted so the report only changes
+    /// when the set does. Never sent in Private mode, where only the shared
+    /// app's name may leave the Mac.
+    static func openApps() -> [String] {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let names = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0.processIdentifier != own }
+            .compactMap(\.localizedName)
+        let sorted = Array(Set(names)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        return Array(sorted.prefix(maxOpenApps))
+    }
+
     func publishState() {
         let front = Apps.frontmost
         let p = Displays.pointer
@@ -575,7 +600,8 @@ public final class ClientSession {
         let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
         let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
                                                hasTarget: config.isPrivate, targetPID: targetPID)
-        let s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded())
+        let s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
+                            openApps: config.isPrivate ? nil : Self.openApps())
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
@@ -989,7 +1015,7 @@ public final class ClientSession {
         if config.mode == .drive { publishState() }
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
-        // While the model may see Freefall the pill can land in a frame, so
+        // While the model may see Lumen the pill can land in a frame, so
         // it then shows the error without the name.
         if let note = out.localNote {
             events.log("cmd \(cmd.cmd_id): \(note)")

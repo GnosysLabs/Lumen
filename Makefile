@@ -1,4 +1,4 @@
-# Freefall: one-word entry points. Everything stays inside this folder (.venv, app/build).
+# Lumen: one-word entry points. Everything stays inside this folder (.venv, app/build).
 PY := .venv/bin/python
 CLI := $(PY) -m freefall.cli
 

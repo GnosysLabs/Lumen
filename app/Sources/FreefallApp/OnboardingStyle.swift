@@ -2,28 +2,29 @@ import AppKit
 import FreefallClient
 import SwiftUI
 
-/// Onboarding look: big type, few colours, every text pair at least WCAG AA
-/// (4.5:1) in light and dark. The colours are hex pairs so the contrast test
+/// Onboarding look (Lumen: black and violet): big type, few colours, every
+/// text pair at least WCAG AA (4.5:1). The app always draws dark; light and
+/// dark carry the same values. The colours are hex pairs so the contrast test
 /// can check the exact values drawn.
 enum OB {
     struct Pair: Equatable { let light: UInt32, dark: UInt32 }
 
     // Text and surfaces
-    static let inkHex = Pair(light: 0x15171C, dark: 0xF3F4F7)
-    static let ink2Hex = Pair(light: 0x50555F, dark: 0xB4B9C4)
-    static let surfaceHex = Pair(light: 0xFFFFFF, dark: 0x17191F)
-    static let cardHex = Pair(light: 0xF6F7F9, dark: 0x22252D)
-    static let cardOnHex = Pair(light: 0xFFF3EE, dark: 0x3A2620)
+    static let inkHex = Pair(light: 0xF5F3FA, dark: 0xF5F3FA)
+    static let ink2Hex = Pair(light: 0xA9A3B8, dark: 0xA9A3B8)
+    static let surfaceHex = Pair(light: 0x000000, dark: 0x000000)
+    static let cardHex = Pair(light: 0x120F18, dark: 0x120F18)
+    static let cardOnHex = Pair(light: 0x1F1433, dark: 0x1F1433)
     /// Buttons and the selected border. White text on it passes AA in both modes.
-    static let actionHex = Pair(light: 0xC93C12, dark: 0xC93C12)
+    static let actionHex = Pair(light: 0x7C3AED, dark: 0x7C3AED)
     static let actionTextHex = Pair(light: 0xFFFFFF, dark: 0xFFFFFF)
     /// Accent text (links, "Selected"): on surface and card.
-    static let accentTextHex = Pair(light: 0xB33A10, dark: 0xFF9A78)
+    static let accentTextHex = Pair(light: 0xB69CFF, dark: 0xB69CFF)
     /// Granted.
-    static let okHex = Pair(light: 0x137A50, dark: 0x4FD39A)
-    static let lineHex = Pair(light: 0xD5D8DE, dark: 0x3A3E48)
+    static let okHex = Pair(light: 0x4FD39A, dark: 0x4FD39A)
+    static let lineHex = Pair(light: 0x2E2742, dark: 0x2E2742)
     /// Hero text on the sky band.
-    static let heroInkHex = Pair(light: 0x15171C, dark: 0xFFFFFF)
+    static let heroInkHex = Pair(light: 0xFFFFFF, dark: 0xFFFFFF)
 
     static func color(_ p: Pair) -> Color {
         Color(nsColor: NSColor(name: nil) { app in
@@ -55,15 +56,12 @@ enum OB {
         ("button text", actionTextHex, actionHex),
     ]
 
-    /// The sky band: day in light mode, dusk in dark mode. Hero text sits on
-    /// its lightest (light) or darkest (dark) stop; both are checked.
-    static let skyLight: [UInt32] = [0xA9C6F2, 0xD3DCEF, 0xF8D9C2, 0xF6BE9E]
-    static let skyDark: [UInt32] = [0x121A33, 0x1E2747, 0x3B2E4A, 0x5A3542]
+    /// The hero band: night lit from below in violet. Hero text sits on every
+    /// stop; the contrast test checks them all.
+    static let skyLight: [UInt32] = [0x000000, 0x07040D, 0x170A2E, 0x2E1366]
+    static let skyDark: [UInt32] = skyLight
 
-    static func sky(_ scheme: ColorScheme) -> LinearGradient {
-        LinearGradient(colors: (scheme == .dark ? skyDark : skyLight).map { Color(nsColor: NSColor(hex: $0)) },
-                       startPoint: .top, endPoint: .bottom)
-    }
+    static func sky(_ scheme: ColorScheme) -> some View { LumenSky() }
 
     // MARK: - WCAG
 

@@ -1,4 +1,4 @@
-"""Freefall MCP tools. The app is the only live input backend."""
+"""Lumen MCP tools. The app is the only live input backend."""
 
 import asyncio
 import hmac

@@ -3,16 +3,16 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-// Decorative art for the onboarding sky band (720 x 176) and the welcome.
+// Decorative art (dark glass and violet light) for the onboarding hero band (720 x 176) and the welcome.
 // All of it is hidden from VoiceOver; every fact it shows is also in text.
 
-private let paper = Color(nsColor: NSColor(hex: 0xFFFFFF))
-private let paperInk = Color(nsColor: NSColor(hex: 0x15171C))
-private let paperInk2 = Color(nsColor: NSColor(hex: 0x50555F))
-private let paperLine = Color(nsColor: NSColor(hex: 0xD5D8DE))
-private let orange = Color(nsColor: NSColor(hex: 0xC93C12))
+private let paper = Color(nsColor: NSColor(hex: 0x15111D))
+private let paperInk = Color(nsColor: NSColor(hex: 0xF5F3FA))
+private let paperInk2 = Color(nsColor: NSColor(hex: 0xA9A3B8))
+private let paperLine = Color(nsColor: NSColor(hex: 0x2E2742))
+private let violet = Color(nsColor: NSColor(hex: 0x8B5CF6))
 
-/// White chip on the sky, with an optional selected ring and check.
+/// Dark glass chip on the hero band, with an optional selected ring and check.
 private struct SkyChip: View {
     let text: String
     var icon: String?
@@ -21,18 +21,18 @@ private struct SkyChip: View {
         HStack(spacing: 6) {
             if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
             Text(text).font(.system(size: 13, weight: .semibold))
-            if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(orange) }
+            if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(violet) }
         }
         .foregroundStyle(paperInk)
         .padding(.horizontal, 13).frame(height: 32)
         .background(Capsule().fill(paper.opacity(on ? 1 : 0.88)))
-        .overlay(Capsule().stroke(on ? orange : Color.clear, lineWidth: 2))
-        .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+        .overlay(Capsule().stroke(on ? violet : Color.clear, lineWidth: 2))
+        .shadow(color: violet.opacity(0.25), radius: 8, y: 2)
         .fixedSize()
     }
 }
 
-/// A small app window on the sky.
+/// A small app window on the hero band.
 private struct MiniWindow<Content: View>: View {
     var width: CGFloat
     var height: CGFloat
@@ -55,7 +55,7 @@ private struct MiniWindow<Content: View>: View {
 
 private func lines(_ widths: [CGFloat]) -> some View {
     VStack(alignment: .leading, spacing: 7) {
-        ForEach(widths.indices, id: \.self) { i in Capsule().fill(Color.black.opacity(0.10)).frame(width: widths[i], height: 5) }
+        ForEach(widths.indices, id: \.self) { i in Capsule().fill(Color.white.opacity(0.14)).frame(width: widths[i], height: 5) }
     }
 }
 
@@ -92,7 +92,7 @@ struct ModelArt: View {
             SkyChip(text: "Gemini", on: selected == "Gemini").offset(x: 112, y: 30)
             BuddyView(state: .thinking).scaleEffect(2.0)
         }
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -111,7 +111,7 @@ struct ShareArt: View {
                 }
                 MiniWindow(width: 190, height: 112) {
                     HStack(alignment: .top, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.06)).frame(width: 56, height: 72)
+                        RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.07)).frame(width: 56, height: 72)
                         lines([96, 80, 104, 60])
                     }
                     .padding(10)
@@ -134,7 +134,7 @@ struct ShareArt: View {
                 }
             }
         }
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -146,7 +146,7 @@ struct PermissionsArt: View {
             tile("rectangle.dashed.badge.record", "See", granted[1])
             tile("mic.fill", "Hear", granted[2])
         }
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, .dark)
     }
 
     func tile(_ icon: String, _ word: String, _ on: Bool) -> some View {
@@ -157,7 +157,7 @@ struct PermissionsArt: View {
                 .overlay(alignment: .topTrailing) {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle.dashed")
                         .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(on ? Color(nsColor: NSColor(hex: 0x137A50)) : paperInk2)
+                        .foregroundStyle(on ? Color(nsColor: NSColor(hex: 0x4FD39A)) : paperInk2)
                         .background(Circle().fill(paper))
                         .offset(x: 7, y: -7)
                 }
@@ -168,7 +168,7 @@ struct PermissionsArt: View {
     }
 }
 
-/// You speak (wave), Freefall answers in writing (the card).
+/// You speak (wave), Lumen answers in writing (the card).
 struct VoiceArt: View {
     var body: some View {
         ZStack {
@@ -195,7 +195,7 @@ struct VoiceArt: View {
             .shadow(color: .black.opacity(0.14), radius: 10, y: 5)
             .offset(x: 205, y: 0)
         }
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -210,8 +210,8 @@ struct ModesArt: View {
                 MiniWindow(width: 170, height: 104) {
                     Text("Search").font(.system(size: 12, weight: .semibold)).foregroundStyle(paperInk)
                         .padding(.horizontal, 10).frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(orange, lineWidth: 2).padding(-5))
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.07)))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(violet, lineWidth: 2).padding(-5))
                         .padding(16)
                 }
                 BuddyView(state: .idle).scaleEffect(1.7).offset(x: 92, y: 64)
@@ -225,7 +225,7 @@ struct ModesArt: View {
                 }
             }
         }
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -280,17 +280,17 @@ struct PracticeStage: View {
                     }
                     .padding(.horizontal, 9).frame(width: 230, height: 28)
                     .background(RoundedRectangle(cornerRadius: 7).fill(paper))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .clickField || phase == .typing ? orange : paperLine,
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .clickField || phase == .typing ? violet : paperLine,
                                                                       lineWidth: phase == .clickField || phase == .typing ? 2 : 1))
                     Text("Search").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
                         .frame(width: 76, height: 28)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0xEEF0F3))))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .pressSearch ? orange : paperLine,
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0x221B2E))))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .pressSearch ? violet : paperLine,
                                                                           lineWidth: phase == .pressSearch ? 2 : 1))
                 }
                 HStack(spacing: 6) {
                     if phase == .done {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: NSColor(hex: 0x137A50)))
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: NSColor(hex: 0x4FD39A)))
                     }
                     Text(result).font(.system(size: 12, design: .monospaced)).foregroundStyle(paperInk2)
                 }
@@ -317,12 +317,12 @@ struct PracticeStage: View {
             if phase.running && phase != .asked {
                 Text(phase.caption).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 26)
-                    .background(Capsule().fill(orange))
+                    .background(Capsule().fill(violet))
                     .fixedSize()
                     .offset(x: target.x + 30, y: target.y + 22)
             }
         }
         .frame(width: 720, height: OnboardingView.heroHeight)
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, .dark)
     }
 }

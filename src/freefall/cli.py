@@ -330,7 +330,7 @@ def selected_key_report(cfg: Config, app_provider: str | None, app_key_saved: bo
         elif app_key_saved is False:
             lines.append(
                 f"Freefall.app uses {app_provider}, but no {account} is saved in the app yet. "
-                "Paste it in Freefall > Settings > Models."
+                "Paste it in Lumen > Settings > Models."
             )
         else:
             lines.append(f"Freefall.app uses {app_provider}; could not check the Keychain for {account}.")
@@ -341,9 +341,9 @@ PERM_PANES = {
     "Screen Recording": (
         "Privacy_ScreenCapture",
         "Screen & System Audio Recording",
-        "Freefall cannot see the screen, so the model gets no frames.",
+        "Lumen cannot see the screen, so the model gets no frames.",
     ),
-    "Accessibility": ("Privacy_Accessibility", "Accessibility", "Freefall cannot press buttons or type in live mode."),
+    "Accessibility": ("Privacy_Accessibility", "Accessibility", "Lumen cannot press buttons or type in live mode."),
     "Input Monitoring": (
         "Privacy_ListenEvent",
         "Input Monitoring",
@@ -437,7 +437,7 @@ def doctor_notes(cfg: Config) -> list[str]:
     notes = []
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(
-            f"The safety checker {cfg.decider} has no key, so Freefall uses the offline 'local' checker. "
+            f"The safety checker {cfg.decider} has no key, so Lumen uses the offline 'local' checker. "
             "That works; set OPENAI_API_KEY for a smarter one."
         )
     return notes
@@ -526,7 +526,7 @@ def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | 
         if issue := chatgpt.ownership_issue():
             return "Codex CLI not found (ownership checks unavailable)", issue if selected else None
         return (
-            "Codex CLI not found (optional: lets Freefall use your ChatGPT plan, provider chatgpt:)",
+            "Codex CLI not found (optional: lets Lumen use your ChatGPT plan, provider chatgpt:)",
             chatgpt.INSTALL_HINT if selected else None,
         )
     state = (status or chatgpt.login_status)(codex)
@@ -1049,11 +1049,11 @@ def cmd_models(args) -> int:
         f"(catalog from {cat.date}, {cat.source})"
     )
     for m in models:
-        mark = "  tested with Freefall" if m.tested else ""
+        mark = "  tested with Lumen" if m.tested else ""
         caps = ",".join(c for c, on in (("images", m.vision), ("tools", m.tools)) if on) or "-"
         print(f"  {cat.vendor}:{m.id:<48} {caps:<13}{mark}")
     if not args.vision or not args.tools:
-        print(f"Freefall needs both: freefall models --provider {cat.vendor} --vision --tools")
+        print(f"Lumen needs both: freefall models --provider {cat.vendor} --vision --tools")
     return 0
 
 

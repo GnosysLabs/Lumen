@@ -1,5 +1,5 @@
 <!--
-  Freefall for Windows: the client binary and the bundled brain (a standalone
+  Lumen for Windows: the client binary and the bundled brain (a standalone
   CPython with the brain and its pinned dependencies). WiX Toolset 5, built by
   build-msi.ps1, which stages the files and passes the two variables below.
   Per-machine install into Program Files; bin\ goes on PATH.
@@ -8,13 +8,13 @@
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
-      Name="Freefall"
-      Manufacturer="Freefall"
+      Name="Lumen"
+      Manufacturer="Lumen"
       Version="$(var.Version)"
       UpgradeCode="8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
       Scope="perMachine"
       Compressed="yes">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Freefall is already installed." />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Lumen is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -30,7 +30,7 @@
       <Environment Id="FreefallPath" Name="PATH" Value="[INSTALLFOLDER]bin" Permanent="no" Part="last" Action="set" System="yes" />
     </Component>
 
-    <Feature Id="Main" Title="Freefall" Level="1">
+    <Feature Id="Main" Title="Lumen" Level="1">
       <ComponentGroupRef Id="Staged" />
       <ComponentRef Id="PathEntry" />
     </Feature>

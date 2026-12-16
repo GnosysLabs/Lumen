@@ -28,7 +28,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     BuddyView(state: .idle)
-                    Text("Freefall").font(.system(size: 18, weight: .bold, design: .rounded))
+                    Text("Lumen").font(.system(size: 18, weight: .bold, design: .rounded))
                 }.padding(.leading, 9).padding(.bottom, 17)
                 ForEach(Pane.allCases) { p in
                     let selected = p == state.settingsPane
@@ -49,7 +49,7 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 13).padding(.top, 21).frame(width: 185)
             .background(alignment: .bottom) {
-                Horizon().frame(height: 116).mask(LinearGradient(colors: [.clear,.white], startPoint: .top, endPoint: .bottom))
+                LumenGlow().frame(height: 116).mask(LinearGradient(colors: [.clear,.white], startPoint: .top, endPoint: .bottom))
             }
             .background(OB.surface)
             Divider()
@@ -71,7 +71,8 @@ struct SettingsView: View {
                 .toggleStyle(CanopySwitch())
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(OB.surface)
+        .scrollContentBackground(.hidden)
         .onChange(of: state.keyAccount) { _, _ in keyDraft = KeychainDraft() }
         .tint(OB.accentText)
         .frame(width: 780, height: 580)
@@ -90,7 +91,7 @@ struct SettingsView: View {
             Section(header: FormHeader("Drawing on screen")) {
                 Toggle(isOn: $state.drawingOn) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Let Freefall draw on my screen")
+                        Text("Let Lumen draw on my screen")
                         Text("Boxes, arrows, numbered steps, notes and written answers. Esc clears them; click one to dismiss it.")
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
@@ -124,13 +125,13 @@ struct SettingsView: View {
             Toggle(isOn: $state.confirmRisky) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Ask before sending, deleting, paying or entering a password")
-                    Text("Everything else runs without asking. Off: Freefall never asks.").font(T.callout).foregroundStyle(P.ink2)
+                    Text("Everything else runs without asking. Off: Lumen never asks.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Stepper(value: $state.countdown, in: 1...10) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack { Text("Countdown"); Spacer(); Text("\(state.countdown) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
-                    Text("How long a confirmation waits. If you don't choose Now, Freefall does not do it.").font(T.callout).foregroundStyle(P.ink2)
+                    Text("How long a confirmation waits. If you don't choose Now, Lumen does not do it.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             Toggle(isOn: $state.driveConsent) {
@@ -165,7 +166,7 @@ struct SettingsView: View {
             Toggle(isOn: $state.autoStartBrain) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Start the brain automatically")
-                    Text("When nothing answers at a local brain URL, Freefall starts one with your model and keys.")
+                    Text("When nothing answers at a local brain URL, Lumen starts one with your model and keys.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
@@ -267,8 +268,8 @@ struct SettingsView: View {
                 }
                 Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
                 Text(state.captureMode == .screen
-                     ? "Every window on the display you are using streams to the model while Freefall runs, plus your voice and the text of the app you are using."
-                     : "Only that app's windows are sent; everything else is blacked out, and Freefall reads and acts in that app only.")
+                     ? "Every window on the display you are using streams to the model while Lumen runs, plus your voice and the text of the app you are using."
+                     : "Only that app's windows are sent; everything else is blacked out, and Lumen reads and acts in that app only.")
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.memoryEnabled {
                     Text(state.shownRecipients.isEmpty ? Disclosure.memoryLocal : Disclosure.memorySent)
@@ -276,7 +277,7 @@ struct SettingsView: View {
                 }
             }
             Section(header: FormHeader("What the model sees")) {
-                Toggle("Let the model see Freefall", isOn: $state.letModelSeeFreefall)
+                Toggle("Let the model see Lumen", isOn: $state.letModelSeeFreefall)
                 Text("Off: the buddy, pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
             }
             memorySection
@@ -449,7 +450,7 @@ struct SettingsView: View {
 
     var startupSection: some View {
         Section(header: FormHeader("Startup")) {
-            Toggle("Open Freefall at login", isOn: Binding(get: { launchAtLogin }, set: { on in
+            Toggle("Open Lumen at login", isOn: Binding(get: { launchAtLogin }, set: { on in
                 state.loginItem.set(on)
                 launchAtLogin = state.loginItem.isOn
                 launchNote = state.loginItem.note
@@ -458,7 +459,7 @@ struct SettingsView: View {
             Toggle(isOn: $state.updateDaily) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Check for updates once a day")
-                    Text("Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK. Off: Freefall checks only when you pick Check for Updates in the menu-bar icon's right-click menu.")
+                    Text("Asks GitHub for a newer signed release and only tells you; nothing downloads without your OK. Off: Lumen checks only when you pick Check for Updates in the menu-bar icon's right-click menu.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
@@ -505,7 +506,7 @@ struct SettingsView: View {
                 HStack(spacing: 12) {
                     DropMark(size: 36)
                     VStack(alignment: .leading) {
-                        Text("Freefall").font(T.title)
+                        Text("Lumen").font(T.title)
                         Text("Version \(Freefall.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
                     }
                 }

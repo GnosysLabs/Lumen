@@ -4,8 +4,8 @@ import SwiftUI
 /// Transparent panel covering one screen at screen-saver level. Click-through
 /// everywhere except over a pill (stop, cancel, allow): `OverlayController`
 /// turns mouse events on only while the pointer is over one. Never activates
-/// Freefall. `sharingType = .none` keeps it out of ScreenCaptureKit unless the
-/// user lets the model see Freefall.
+/// Lumen. `sharingType = .none` keeps it out of ScreenCaptureKit unless the
+/// user lets the model see Lumen.
 final class OverlayPanel: NSPanel {
     let displayID: CGDirectDisplayID
 
@@ -62,14 +62,14 @@ struct OverlayRootView: View {
                     for d in pose.trail {
                         let p = local(d.point)
                         ctx.fill(Path(ellipseIn: CGRect(x: p.x - d.size / 2, y: p.y - d.size / 2, width: d.size, height: d.size)),
-                                 with: .color(Theme.Palette.canopy.opacity(d.alpha)))
+                                 with: .color(Color(red: 0.92, green: 0.90, blue: 1.0).opacity(d.alpha * 0.7)))
                     }
                 }
                 .allowsHitTesting(false)
             }
             if let r = model.ripple {
                 let k = max(0, (pose.time - r.time) / 0.6)
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
+                Circle().stroke(Color.white.opacity(0.7), lineWidth: 1.5).blur(radius: 1.2)
                     .frame(width: 26, height: 26)
                     .scaleEffect(0.4 + 1.2 * k)
                     .opacity(max(0, 0.7 * (1 - k)))
@@ -79,9 +79,8 @@ struct OverlayRootView: View {
             if model.visible && onThisScreen {
                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
                           burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
+                    .scaleEffect(pose.scale)
+                    .position(x: tip.x + pose.shake, y: tip.y)  // the light's core is the click point
                     .allowsHitTesting(false)
                 if let b = model.bubble {
                     let flip = center.x + 24 + 240 > size.width
@@ -97,7 +96,8 @@ struct OverlayRootView: View {
             // Keep approvals still, fully on screen and available even with
             // the floating companion hidden. The main display starts at (0,0).
             let approval = model.confirm != nil
-            if approval ? origin == .zero : model.visible && onThisScreen {
+            // Only approvals: the status pill under the light is gone (Lumen).
+            if approval && origin == .zero {
                 PillContent(model: model, time: pose.time)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
@@ -250,13 +250,13 @@ public final class OverlayController {
         drawing.hide()
     }
 
-    /// Let the model see Freefall: include the overlay in screen capture.
+    /// Let the model see Lumen: include the overlay in screen capture.
     public func setVisibleToCapture(_ on: Bool) {
         visibleToCapture = on
         panels.forEach { $0.sharingType = on ? .readOnly : .none }
     }
 
-    /// True when the user lets the model see Freefall: then anything on the
+    /// True when the user lets the model see Lumen: then anything on the
     /// pill can reach the model through a frame.
     public private(set) var visibleToCapture = false
 

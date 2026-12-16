@@ -144,12 +144,12 @@ struct OnboardingView: View {
             WelcomeArt(reduceMotion: reduceMotion || isStatic).accessibilityHidden(true)
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Text("Freefall")
+                Text("Lumen")
                     .font(.system(size: titleSize * 1.75, weight: .bold)).tracking(-1.5)
                     .foregroundStyle(OB.heroInk)
-                    .obLabel("Freefall")
+                    .obLabel("Lumen")
                     .accessibilityAddTraits(.isHeader)
-                Text("Say what you want done.\nFreefall sees your screen and does it.")
+                Text("Say what you want done.\nLumen sees your screen and does it.")
                     .font(.system(size: subtitleSize * 1.35, weight: .medium))
                     .multilineTextAlignment(.center)
                     .foregroundStyle(OB.heroInk)
@@ -280,10 +280,10 @@ struct OnboardingView: View {
 
     var copy: Copy {
         switch flow.step {
-        case .welcome: return Copy(title: "Freefall", subtitle: "")
+        case .welcome: return Copy(title: "Lumen", subtitle: "")
         case .model: return Copy(title: "Pick your model", subtitle: "It plans every step. Each option says who gets your data.")
         case .share: return Copy(title: "What is sent, and to whom", subtitle: "Nothing leaves your Mac until you agree.")
-        case .permissions: return Copy(title: "Let Freefall see, hear and act", subtitle: "Each one opens the right page in System Settings.")
+        case .permissions: return Copy(title: "Let Lumen see, hear and act", subtitle: "Each one opens the right page in System Settings.")
         case .voice: return Copy(title: "Talk to it", subtitle: "Answers appear written on screen. Speaking them is up to you.")
         case .modes: return Copy(title: "How it works with you", subtitle: "Background is the default. You can stop it any time.")
         case .firstTry: return Copy(title: "Try it safely", subtitle: "A practice app, right here. Nothing on your Mac is touched.")
@@ -381,7 +381,7 @@ struct OnboardingView: View {
                 }
                 keyRow
             case .local:
-                Text("Install Ollama and pull the model once. Freefall never downloads it for you.")
+                Text("Install Ollama and pull the model once. Lumen never downloads it for you.")
                     .font(.callout).foregroundStyle(OB.ink2)
             case .demo:
                 HStack(spacing: 10) {
@@ -544,7 +544,7 @@ struct OnboardingView: View {
 
     var micNote: String? {
         switch mic.status {
-        case .denied: return "Turn on Freefall in Privacy & Security > Microphone."
+        case .denied: return "Turn on Lumen in Privacy & Security > Microphone."
         case .restricted: return "Your Mac restricts microphone access."
         default: return nil
         }
@@ -570,7 +570,7 @@ struct OnboardingView: View {
             if !granted {
                 Button(button, action: action).buttonStyle(OBSecondaryButton())
                     .obControl(button == "Allow" ? "Allow \(name)" : "Open System Settings for \(name)",
-                               hint: button == "Allow" ? "macOS asks you once" : "Opens Privacy & Security > \(name). Turn on Freefall there.")
+                               hint: button == "Allow" ? "macOS asks you once" : "Opens Privacy & Security > \(name). Turn on Lumen there.")
             }
         }
         .padding(14)
@@ -694,7 +694,7 @@ struct OnboardingView: View {
                 .buttonStyle(OBSecondaryButton())
                 .disabled(guide.running)
                 .obControl(guide == .idle ? "Show me" : "Run again",
-                           hint: "Freefall searches a practice directory in the picture above. Nothing on your Mac is touched.")
+                           hint: "Lumen searches a practice directory in the picture above. Nothing on your Mac is touched.")
                 Text(guide.caption).font(.system(.body, weight: .medium)).foregroundStyle(OB.ink2)
                     .obLabel("Practice: \(guide.caption)")
             }
@@ -705,16 +705,16 @@ struct OnboardingView: View {
                 .buttonStyle(OBTextButton(accent: true))
                 .disabled(!flow.maySend(facts) || state.demo == .running)
                 .obControl(hasKey ? "Try a dry run on your own screen" : "Try \(AppState.instantDemoText) on your screen",
-                           hint: "Dry run: Freefall looks and plans on your real screen, and clicks nothing. Uses the model you picked.")
+                           hint: "Dry run: Lumen looks and plans on your real screen, and clicks nothing. Uses the model you picked.")
                 if let line = demoLine { Text(line).font(.callout).foregroundStyle(OB.ink2).lineLimit(2) }
             }
             VStack(spacing: 12) {
-                OBSwitch(title: "Open Freefall at login", detail: launchNote,
+                OBSwitch(title: "Open Lumen at login", detail: launchNote,
                          isOn: Binding(get: { launchAtLogin }, set: { on in
                              state.loginItem.set(on)
                              launchAtLogin = state.loginItem.isOn
                              launchNote = state.loginItem.note
-                         }), hint: "Starts Freefall when you log in")
+                         }), hint: "Starts Lumen when you log in")
                 OBSwitch(title: "Remember my recent tasks", detail: "Kept on this Mac. A short summary goes with each request.",
                          isOn: $state.companion.memoryEnabled, hint: "Memory of your recent tasks and stated preferences")
             }
@@ -730,11 +730,11 @@ struct OnboardingView: View {
     /// Only a shortcut that works on this Mac is offered; a clash is said plainly.
     var openLine: some View {
         let open = state.workingOpenShortcut
-        let fallback = "Open Freefall any time from its menu-bar icon, or open the app again from Finder."
+        let fallback = "Open Lumen any time from its menu-bar icon, or open the app again from Finder."
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 if let open { OBKeycap(text: open.display) }
-                Text(open == nil ? fallback : "opens Freefall from any app, even when its menu-bar icon is hidden.")
+                Text(open == nil ? fallback : "opens Lumen from any app, even when its menu-bar icon is hidden.")
                     .font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -745,7 +745,7 @@ struct OnboardingView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .obLabel((open.map { "Press \($0.words) to open Freefall from any app, even when its menu-bar icon is hidden." }
+        .obLabel((open.map { "Press \($0.words) to open Lumen from any app, even when its menu-bar icon is hidden." }
                   ?? fallback) + (state.openShortcutNote.map { " " + $0 } ?? ""))
     }
 

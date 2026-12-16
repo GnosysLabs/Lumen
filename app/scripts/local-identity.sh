@@ -18,7 +18,7 @@
 #   rm "$HOME/Library/Application Support/Freefall/signing-keychain.pass"
 set -eu
 
-NAME="Freefall Local Signing"
+NAME="Lumen Local Signing"
 KC="$HOME/Library/Keychains/freefall-signing.keychain-db"
 SUPPORT="$HOME/Library/Application Support/Freefall"
 PASSFILE="$SUPPORT/signing-keychain.pass"

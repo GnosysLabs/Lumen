@@ -1,4 +1,4 @@
-# Freefall clients for Windows and Linux
+# Lumen clients for Windows and Linux
 
 Rust workspace: `core` (shared, OS-neutral), `windows`, `linux`. The macOS
 client is the Swift package in `app/` (moving to `clients/macos/`). Layout,

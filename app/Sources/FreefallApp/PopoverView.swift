@@ -25,12 +25,11 @@ struct PopoverView: View {
                     notices
                     VStack(alignment: .leading, spacing: 9) {
                         if AppState.whisperInstalled && state.speechInput != .server {
-                            Picker("Voice input", selection: Binding(get: { state.speechInput }, set: state.setSpeechInput)) {
-                                Text("Local Whisper").tag(AppState.SpeechInput.whisper)
-                                Text("\(state.liveName) Live").tag(AppState.SpeechInput.automatic)
-                            }
-                            .pickerStyle(.segmented).labelsHidden()
-                            .disabled(state.live || state.listening || state.current != nil)
+                            OBSegments(label: "Voice input",
+                                       options: [(AppState.SpeechInput.whisper, "Local Whisper"),
+                                                 (AppState.SpeechInput.automatic, "\(state.liveName) Live")],
+                                       selection: Binding(get: { state.speechInput }, set: state.setSpeechInput),
+                                       enabled: !(state.live || state.listening || state.current != nil))
                         }
                         if state.voiceLocal { whisperRow } else { liveToggle }
                     }
@@ -57,7 +56,7 @@ struct PopoverView: View {
         } else if state.status == .connecting, let note = state.brainNote {
             brainProblem(note)
         } else if state.needsDisclosure {
-            Button("Review what Freefall shares") { state.showDisclosure() }.buttonStyle(SecondaryButton())
+            Button("Review what Lumen shares") { state.showDisclosure() }.buttonStyle(SecondaryButton())
         }
         if let issue = state.captureError {
             HStack {
@@ -150,7 +149,7 @@ struct PopoverView: View {
         HStack(spacing: 11) {
             BuddyView(state: state.menuBarActivity.displayLabel).scaleEffect(1.25).frame(width: 38, height: 38)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Freefall").font(.system(size: 23, weight: .bold, design: .rounded)).foregroundStyle(OB.ink)
+                Text("Lumen").font(.system(size: 23, weight: .bold, design: .rounded)).foregroundStyle(OB.ink)
                 HStack(spacing: 6) {
                     Circle().fill(statusText.1).frame(width: 7, height: 7)
                     Text(statusText.0).font(T.label).foregroundStyle(OB.ink2)
@@ -165,7 +164,7 @@ struct PopoverView: View {
         }
         .padding(.horizontal, 18).frame(height: 84)
         .background {
-            Horizon().overlay(LinearGradient(stops: [.init(color: OB.surface, location: 0),
+            LumenGlow().overlay(LinearGradient(stops: [.init(color: OB.surface, location: 0),
                 .init(color: OB.surface.opacity(0.95), location: 0.28), .init(color: OB.surface.opacity(0), location: 0.68)],
                 startPoint: .leading, endPoint: .trailing))
         }
@@ -174,7 +173,7 @@ struct PopoverView: View {
     private var hasDraft: Bool { !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var askField: some View {
         VStack(alignment: .leading, spacing: 13) {
-            TextField("Ask Freefall", text: $state.draft,
+            TextField("Ask Lumen", text: $state.draft,
                       prompt: Text(state.listening ? "Listening…" : "What can I help you do?").foregroundColor(OB.ink2))
                 .textFieldStyle(.plain).font(.system(size: 16, weight: .medium))
                 .foregroundStyle(OB.ink).focused($askFocused)
@@ -444,7 +443,7 @@ struct PopoverView: View {
             Spacer(minLength: 2)
             Button { NSApp.terminate(nil) } label: {
                 Image(systemName: "power").font(.system(size: 13, weight: .medium)).foregroundStyle(OB.ink2)
-            }.buttonStyle(.plain).help("Quit Freefall").accessibilityLabel("Quit Freefall")
+            }.buttonStyle(.plain).help("Quit Lumen").accessibilityLabel("Quit Lumen")
         }
     }
 

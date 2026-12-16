@@ -59,11 +59,14 @@ class BrainConfig:
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
     verify_done: bool = True
-    done_threshold: float = 0.5  # step_done below this: keep going, or report unverified
+    done_threshold: float = 0.7  # step_done below this: keep going, or report unverified
     # After a turn that acted but did not say done, ask step_done about the
     # whole task while the next planner turn starts; at or above this the task
     # ends verified and that turn's commands never run. None disables it.
-    early_done_threshold: float | None = 0.8
+    # None: only the planner says done, and the checker then confirms it on
+    # screen. Live, the checker alone ended "open my Orien app" at p=0.99 while
+    # Orien was merely listed, one click short.
+    early_done_threshold: float | None = None
     replan_check: bool | None = None  # default: on in live mode only
     replan_min_area: float = 0.02  # changes smaller than this share of the frame never trigger needs_replan
     show_events: bool = True
@@ -87,7 +90,7 @@ class BrainConfig:
     # The model sees its own drawings in the screenshots (the client lets
     # the drawing layer into capture). The prompt says which marks are its own.
     draw_visible: bool = False
-    # The Freefall app client runs the lines: it can `open "Name"` (prompt.py).
+    # The Lumen app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
     # Background mode: input goes to one app's pid, so global shortcuts
     # (Spotlight, Start, the app switcher) never reach the system. They are
@@ -129,6 +132,56 @@ def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
         return False
     keys = {k.removeprefix("right") if k.startswith("right") and k != "right" else k for k in cmd.args["keys"]}
     return keys in GLOBAL_COMBOS[resolve_platform(platform)]
+
+
+# Products that live inside another app rather than as an app of their own.
+# Used only after `open "X"` finds nothing called X, so an installed app of
+# that name always wins.
+HOST_APPS = {
+    "codex": "ChatGPT",
+    "openai codex": "ChatGPT",
+    "chatgpt codex": "ChatGPT",
+}
+
+
+def host_app(name: str) -> str | None:
+    """The app that holds `name` (open "Codex" -> "ChatGPT"), else None."""
+    key = name.strip().lower().removesuffix(".app").strip()
+    key = re.sub(r"\s+(app|application)$", "", key).strip()
+    return HOST_APPS.get(key)
+
+
+# The planner's memory across turns. Without it each turn started from a
+# blank page with one screenshot, so the model forgot why it had just opened
+# an app and wandered. Skydive keeps one running conversation per task; here
+# the earlier turns go back as text (their screenshots are not repeated) next
+# to the newest screenshot.
+MAX_HISTORY_TURNS = 10
+MAX_HISTORY_CHARS = 24_000
+HISTORY_TURN_CHARS = 2_000
+SETTLED_NOTE = (
+    "This screenshot was taken after your earlier commands, which may already have taken effect. "
+    "Decide from it what to do next; do not repeat earlier actions blindly."
+)
+
+
+def history_context(context: str) -> str:
+    """An earlier turn's context as the model sees it later: without the
+    element table (the newest turn has a fresh one) and capped."""
+    out, skipping = [], False
+    for line in context.splitlines():
+        if line.startswith("Elements") and line.rstrip().endswith(":"):
+            skipping = True
+            out.append("Elements: (listed in that turn)")
+            continue
+        if skipping and line.startswith("#"):
+            continue
+        skipping = False
+        out.append(line)
+    text = "\n".join(out)
+    if len(text) > HISTORY_TURN_CHARS:
+        text = text[:HISTORY_TURN_CHARS] + " ..."
+    return "Earlier turn (its screenshot is not repeated):\n" + text
 
 
 def same_app(opened: str, front: str) -> bool:
@@ -247,6 +300,14 @@ class Brain:
         self._showed = False  # guide: this turn had a line that was not refused
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
         self._opened: str | None = None  # name of the last `open "..."` that ran
+        self._history: list[Message] = []  # earlier turns of this task (user context, model reply)
+        self._no_verdict = False  # step_done gave no answer once this task
+        self._waiting_user = False  # an `ask` line ran: pause the task for the user
+        self._replanned = False  # the last turn was cut short by needs_replan
+        self._vetoed = False  # the checker already rejected one done this task
+        self._vetoed_summary = None  # that done's summary
+        self._idle_after_veto = 0  # planner turns since then that changed nothing
+        self.carry_history: list[Message] | None = None  # a paused task's turns, when it resumes
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
@@ -512,6 +573,8 @@ class Brain:
         elif cmd.verb == "say":
             self.print(f'say: "{cmd.args["text"]}"')
             self.said.append(cmd.args["text"])
+            if cmd.args.get("ask"):
+                self._waiting_user = True  # paused until the user answers (session resumes the task)
         elif cmd.verb in ("answer", "el_answer"):
             self.print(f"answer: {len(cmd.args['text'])} chars")
             self.said.append(cmd.args["text"])
@@ -539,6 +602,8 @@ class Brain:
             self._finish_timing(timing)
             return
         res = await self.executor.execute(cmd, frame)
+        if cmd.verb == "open" and str(res.error or "").startswith("open_not_found"):
+            res, cmd = await self._open_host(cmd, res, frame)
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if cmd.verb in MUTATING:
             self._last_dispatch_t = timing.dispatched_t
@@ -560,6 +625,32 @@ class Brain:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
         self._finish_timing(timing)
+
+    async def _new_command(self) -> None:
+        """A second line sent within one dispatch (the app client numbers each one)."""
+
+    async def _open_host(self, cmd: Command, res: ExecResult, frame: Frame) -> tuple[ExecResult, Command]:
+        """`open "Codex"` found nothing: open the app that holds Codex instead.
+        The substitute goes through the safety gate like any other line."""
+        name = cmd.args["text"]
+        host = host_app(name)
+        if not host:
+            return res, cmd
+        alt = parse_line("open " + quote(host))
+        context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+        verdict = await self.gate.finalize(alt, await self.gate.assess(alt, frame, context, under=self._under(alt)))
+        if verdict.action == "deny":
+            return res, cmd
+        await self._new_command()
+        alt_res = await self.executor.execute(alt, frame)
+        if alt_res.error is not None:
+            return res, cmd
+        self.feedback.append(
+            f'{name} is part of the {host} app, not an app of its own: {host} is open now. '
+            f"Choose {name} inside {host} to continue."
+        )
+        self.print(f"  {cmd.raw} -> {alt.raw} ({name} is in {host})")
+        return alt_res, alt
 
     async def _point(self, cmd: Command, timing: ActionTiming, frame: Frame) -> None:
         """Hand one instruction to the pointer lane; gate and run each line it returns."""
@@ -737,6 +828,7 @@ class Brain:
             space=self.space,
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
+            elements_app=table.app if table else None,
             guide=self.cfg.guide,
         )
         context = build_context(**parts)
@@ -756,7 +848,8 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
-        messages = [Message("system", prompt), Message("user", context)]
+        current = f"{context}\n{SETTLED_NOTE}" if self._history else context
+        messages = [Message("system", prompt), *self._history, Message("user", current)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
             f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
@@ -796,8 +889,11 @@ class Brain:
         disp_task = asyncio.create_task(dispatcher())
         replan_task = None
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
-        if replan and not self.cfg.guide:
+        # A turn already cut short by a stale-plan check is not watched again
+        # next turn: a sign-in page judged "new" every time looped 29 turns.
+        if replan and not self.cfg.guide and not self._replanned:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
+        self._replanned = False
         stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
         line_start: float | None = None
         stopped = False
@@ -891,6 +987,7 @@ class Brain:
             input_tokens=getattr(pt, "input_tokens", None),
             output_tokens=getattr(pt, "output_tokens", None),
         )
+        self._remember(context, "".join(text_parts))
         if n_cmds == 0:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:
@@ -898,6 +995,16 @@ class Brain:
         # App-response watchers keep running into the next turn: they only
         # fill in clocks, and the loop waits for the screen to react itself.
         return n_cmds, stopped
+
+    def _remember(self, context: str, reply: str) -> None:
+        """Keep this turn for the next ones: the oldest turns go first."""
+        if not reply.strip():
+            return
+        self._history += [Message("user", history_context(context)), Message("assistant", reply.strip()[:HISTORY_TURN_CHARS])]
+        while len(self._history) > 2 * MAX_HISTORY_TURNS or (
+            len(self._history) > 2 and sum(len(m.content) for m in self._history) > MAX_HISTORY_CHARS
+        ):
+            del self._history[:2]
 
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
@@ -957,11 +1064,13 @@ class Brain:
                 continue  # a caret, a counter, the pointer: not a stale plan
             plan = "; ".join(self.confirmed[-6:]) or self.task
             answers = await self._decide(
-                [dq.needs_replan()], text=f"Task: {self.task}\nPlan so far: {plan}", images=[f]
+                [dq.needs_replan()], text=f"Task: {self.task}\nPlan so far: {plan}",
+                images=[base, f] if base is not None else [f],
             )
             if answers and (answers[0].probability or 0) >= 0.6:
                 self.print(f"needs_replan p={answers[0].probability:.2f}: stopping this turn")
                 self.feedback.append("The screen changed unexpectedly; re-plan from the new screenshot.")
+                self._replanned = True
                 self.interrupt("needs_replan")
                 return
 
@@ -1085,6 +1194,12 @@ class Brain:
 
     async def _run(self, task: str) -> RunResult:
         self.task = task
+        self._history = list(self.carry_history or [])
+        self._no_verdict = False
+        self._waiting_user = False
+        self._vetoed = False
+        self._vetoed_summary = None
+        self._idle_after_veto = 0
         local_check = isinstance(self.decider, LocalDecider) and self.cfg.verify_done and not self.cfg.dry_run
         if local_check and not self.cfg.guide:
             self.hints.append(
@@ -1177,6 +1292,20 @@ class Brain:
             if blocker := getattr(self.provider, "blocked", ""):
                 result.status, result.summary, result.error = "unverified", blocker, blocker
                 break
+            if self._waiting_user and self._done_summary is None:
+                # Blocked on something only the user can do (a login, a code):
+                # pause; their next words resume this task (session.start).
+                result.status, result.summary = "asked", self.said[-1]
+                self._log("asked", turn=turn, said=self.said[-1])
+                break
+            if self._done_summary is None and self._asked() and not self.said[-1].rstrip().endswith("?"):
+                # A remark ("I can't find it") is no reason to stop: keep working.
+                self.feedback.append(
+                    "You only spoke last turn. Keep working on the task: look at the screenshot and act. "
+                    "Use say alone only to ask the user a question."
+                )
+                await self._settle()
+                continue
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
@@ -1216,16 +1345,39 @@ class Brain:
                     break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p
+                if self.cfg.verify_done and not self.cfg.dry_run and p is None and not self._no_verdict and turn < self.cfg.max_turns:
+                    # No verdict this time (network, timeout): look again before stopping.
+                    self._no_verdict = True
+                    self.feedback.append(
+                        "Your done could not be checked. Look at this screenshot: if the task is visibly complete, "
+                        "write done again; otherwise continue. Do not repeat actions that already worked."
+                    )
+                    self._done_summary = None
+                    continue
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:
                     # The action may have succeeded. A missing verdict is no reason to repeat it.
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but step_done returned no verdict"
                     break
+                if p is not None and p < self.cfg.done_threshold and self._vetoed and not self._turn_mutated:
+                    # The checker gets one veto. The planner looked at the new
+                    # screen, did nothing more and said done again: it is done.
+                    # Live, the two disagreed 15 turns while the planner
+                    # wandered through other windows looking for more to do.
+                    self.print(f"done kept: the planner confirmed it after the checker's veto (p={p:.2f})")
+                    self._log("done_kept", turn=turn, p=p)
+                    result.status, result.summary = "done", summary
+                    break
                 if p is not None and p < self.cfg.done_threshold:
+                    self._vetoed, self._vetoed_summary, self._idle_after_veto = True, summary, 0
                     if not self.cfg.dry_run and turn < self.cfg.max_turns:
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
-                            f"Verifier thinks the task is not done yet (p={p:.2f}). Check the screen and continue."
+                            f"A checker thinks the task is not done yet (p={p:.2f}). Look at the screen: if a step "
+                            "of the task is really left, do it. If it is complete, write done again and nothing "
+                            "else; do not go looking for extra work in other windows. When the task was to tell, "
+                            "ask or send something to someone or another app, it is complete once sent: do not "
+                            "wait for them to do the work."
                         )
                         self._done_summary = None
                         continue
@@ -1239,6 +1391,18 @@ class Brain:
                     break
                 result.status, result.summary = "done", summary
                 break
+            if self._vetoed and not self._turn_mutated:
+                # After the checker's veto the planner only waited or looked:
+                # nothing was left to do. Live, it waited 10 turns for Codex
+                # to finish work the user had only asked it to send.
+                self._idle_after_veto += 1
+                if self._idle_after_veto >= 2 and self._vetoed_summary:
+                    self.print("done kept: the planner found nothing left to do after the checker's veto")
+                    self._log("done_kept", turn=turn, p=None)
+                    result.status, result.summary = "done", self._vetoed_summary
+                    break
+            elif self._turn_mutated:
+                self._idle_after_veto = 0
             # Let the screen react before the next observation.
             await self._settle()
             if self._after_repeat(changes0):

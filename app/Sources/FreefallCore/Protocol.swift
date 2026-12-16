@@ -238,7 +238,12 @@ public struct AXElements: Codable, Equatable, Sendable {
     public var elements: [AXElementInfo]?
     public var truncated: Bool?
     public var unchanged: Bool?
-    public init(table: String, frameSeq: UInt32, frame: [Int], elements: [AXElementInfo]?, truncated: Bool? = nil, unchanged: Bool? = nil) {
+    /// The app the elements belong to (the target app, or on the whole screen
+    /// the app that was in front when the table was read).
+    public var app: String?
+    public init(table: String, frameSeq: UInt32, frame: [Int], elements: [AXElementInfo]?, truncated: Bool? = nil, unchanged: Bool? = nil,
+                app: String? = nil) {
+        self.app = app
         self.table = table
         frame_seq = frameSeq
         self.frame = frame
@@ -332,9 +337,13 @@ public struct ClientState: Codable, Equatable, Sendable {
     public var frontmost_app: String?
     public var pointer: Point
     public var ax_focus: Focus?
-    public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil) {
+    /// Apps running with a Dock icon, on the whole screen only (never in Private mode).
+    public var open_apps: [String]?
+    public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
+                openApps: [String]? = nil) {
         self.held = held
         self.frontmost_app = frontmostApp
+        self.open_apps = openApps
         self.pointer = Point(x: pointerX, y: pointerY)
         self.ax_focus = axFocus.map { Focus(role: $0.role, title: $0.title) }
     }
@@ -544,7 +553,7 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 public enum Freefall {
     public static let version = "0.2.0"
     public static let clientName = "Freefall.app/0.2"
-    /// Value put in kCGEventSourceUserData on every event Freefall posts, so the
+    /// Value put in kCGEventSourceUserData on every event Lumen posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"

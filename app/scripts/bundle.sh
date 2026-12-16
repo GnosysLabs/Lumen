@@ -18,6 +18,12 @@ cd "$(dirname "$0")/.."
 
 CONFIG="${FREEFALL_CONFIG:-release}"
 SIGN_ID="${FREEFALL_SIGN_ID:-}"
+# This Mac's own Developer ID, kept out of git in app/.sign-id (one line: the
+# identity name or its SHA-1). A team-signed app keeps its Keychain and privacy
+# approvals across rebuilds; a self-signed one does not keep Keychain approvals.
+if [ -z "$SIGN_ID" ] && [ -f .sign-id ]; then
+  SIGN_ID="$(head -n 1 .sign-id | tr -d '\r')"
+fi
 OUT="build"
 # A secure timestamp needs a certificate Apple's timestamp server accepts; a local one has none.
 TIMESTAMP="--timestamp"

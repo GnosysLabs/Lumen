@@ -1,5 +1,5 @@
 #!/bin/sh
-# Freefall AppImage entry point.
+# Lumen AppImage entry point.
 #
 #   Freefall.AppImage [client flags]   start the brain on 127.0.0.1:8765 if
 #                                      none is running, then the client

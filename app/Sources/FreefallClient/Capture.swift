@@ -36,7 +36,7 @@ public struct CaptureOptions: Sendable {
     public var jpegQuality: Double = 0.7
     /// Send at least one frame this often even when nothing changed (s).
     public var heartbeat: Double = 1.0
-    /// Let the model see Freefall's own windows (overlay, popover).
+    /// Let the model see Lumen's own windows (overlay, popover).
     public var includeOwnWindows = false
     /// `screen`: the whole display, every window. `app` (Private mode): only
     /// `targetApp`'s windows, masked; nothing at all without a target app.
@@ -290,7 +290,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return display
     }
 
-    /// The whole display, with Freefall's own windows left out except the
+    /// The whole display, with Lumen's own windows left out except the
     /// drawing layer while the model may see its drawings (OwnWindowFilter).
     static func displayFilter(_ d: SCDisplay, content: SCShareableContent, includeOwn: Bool, me: pid_t) -> SCContentFilter {
         let layer = OwnWindows.drawLayer()

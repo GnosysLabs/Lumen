@@ -233,7 +233,7 @@ def test_no_system_marks_and_no_invisible_colours():
     for icon in ("apple.logo", "applelogo"):
         r = cmd(f'label 5 5 "x" icon={icon}')
         assert isinstance(r, Rejected) and "not allowed" in r.reason
-    assert cmd('label 5 5 "x" icon=lock.fill').args["icon"] == "lock.fill"  # carries the Freefall mark
+    assert cmd('label 5 5 "x" icon=lock.fill').args["icon"] == "lock.fill"  # carries the Lumen mark
     r = cmd("box 1 1 5 5 color=#ff000010")
     assert isinstance(r, Rejected) and "nearly invisible" in r.reason
     assert cmd("box 1 1 5 5 color=#ff000040").args["color"] == "#ff000040"
@@ -414,7 +414,7 @@ def test_draw_events_become_feedback(monkeypatch):
             await draw_event(ws, kind="moved", ids=["a"], by="client")
             await answer_all(ws, 2)  # inspect (local) is not sent; the next turn says ok
             await until(ws, "task.updated", state="done")
-            second = planner.calls[1]["messages"][1].content
+            second = planner.calls[1]["messages"][-1].content
             assert "The user cleared your drawings" in second and "@a moved" in second
             # Between tasks the next task hears it.
             await draw_event(ws, kind="paused", by="user")
