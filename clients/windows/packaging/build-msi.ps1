@@ -3,12 +3,12 @@
   Build the Lumen MSI for Windows x64: the client and the bundled brain.
 
 .DESCRIPTION
-  1. cargo build --locked --release of freefall-windows.
+  1. cargo build --locked --release of lumen-windows.
   2. A standalone CPython (python-build-standalone "install_only" archive for
      x86_64-pc-windows-msvc), checked against the SHA-256 you pass.
   3. The brain installed into it from this checkout with its exactly pinned
      dependencies, wheels only (pip --only-binary=:all:).
-  4. WiX Toolset 5 (pinned) builds out\Freefall-<version>-x64.msi.
+  4. WiX Toolset 5 (pinned) builds out\Lumen-<version>-x64.msi.
 
   It builds a file. It does not sign, upload or publish anything.
   Not run on a real machine yet (see ..\README.md).
@@ -38,11 +38,11 @@ Write-Host "1/4 client (release)"
 # No build-machine paths in the binary: panic locations name the checkout
 # and the cargo registry (which holds the user name); map both to neutral names.
 $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".cargo" }
-$env:RUSTFLAGS = "--remap-path-prefix=$Root=freefall --remap-path-prefix=$CargoHome=cargo"
-cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p freefall-windows --bin freefall-windows
+$env:RUSTFLAGS = "--remap-path-prefix=$Root=lumen --remap-path-prefix=$CargoHome=cargo"
+cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p lumen-windows --bin lumen-windows
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 Remove-Item Env:RUSTFLAGS
-Copy-Item (Join-Path $Root "clients\target\release\freefall-windows.exe") (Join-Path $Stage "bin")
+Copy-Item (Join-Path $Root "clients\target\release\lumen-windows.exe") (Join-Path $Stage "bin")
 
 Write-Host "2/4 standalone Python, checked"
 $Archive = Join-Path $Out "python.tar.gz"
@@ -61,7 +61,7 @@ if ($LASTEXITCODE -ne 0) { throw "pip install of the brain failed" }
 # Strip this machine's paths, as the macOS DMG build does:
 # - direct_url.json records the checkout this was installed from (file:///...);
 # - console-script launchers in Scripts\ embed the build-time python.exe path
-#   (the brain runs as `python.exe -m freefall.cli`, pip as `python -m pip`);
+#   (the brain runs as `python.exe -m lumen.cli`, pip as `python -m pip`);
 # - byte-code is compiled once here with the stage folder stripped (-s) and a
 #   neutral prefix (-p), and unchecked-hash so it stays valid wherever it lands.
 Get-ChildItem -Path (Join-Path $PyDir "Lib\site-packages") -Recurse -Filter "direct_url.json" | Remove-Item -Force
@@ -70,9 +70,9 @@ if (Test-Path $Scripts) { Remove-Item -Recurse -Force $Scripts }
 Get-ChildItem -Path $PyDir -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 & $Python -I -m compileall -q -j 0 --invalidation-mode unchecked-hash -s $PyDir -p "brain\python" (Join-Path $PyDir "Lib")
 if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
-& $Python -I -B -c "import freefall, sys; print('brain', freefall.__name__, sys.version)"
+& $Python -I -B -c "import lumen, sys; print('brain', lumen.__name__, sys.version)"
 if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
-Copy-Item (Join-Path $Here "freefall-brain.cmd") $Stage
+Copy-Item (Join-Path $Here "lumen-brain.cmd") $Stage
 Copy-Item (Join-Path $Root "LICENSE") (Join-Path $Stage "LICENSE.txt")
 
 # Nothing in the package may name the checkout, the stage folder or the cargo
@@ -91,7 +91,7 @@ if (-not (Test-Path (Join-Path $Tools "wix.exe"))) {
   if ($LASTEXITCODE -ne 0) { throw "cannot install WiX $WixVersion" }
 }
 $Msi = Join-Path $Out "Lumen-$Version-x64.msi"
-& (Join-Path $Tools "wix.exe") build (Join-Path $Here "Freefall.wxs") -arch x64 -d "Version=$Version" -d "StageDir=$Stage" -o $Msi
+& (Join-Path $Tools "wix.exe") build (Join-Path $Here "Lumen.wxs") -arch x64 -d "Version=$Version" -d "StageDir=$Stage" -o $Msi
 if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
 
 $Hash = (Get-FileHash -Algorithm SHA256 $Msi).Hash

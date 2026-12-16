@@ -1,4 +1,4 @@
-from freefall.commands import Command, LineParser, Rejected, parse_all, parse_line
+from lumen.commands import Command, LineParser, Rejected, parse_all, parse_line
 
 
 def cmd(line, **kw):
@@ -90,3 +90,10 @@ def test_code_fences_and_flush():
     out = parse_all(text)
     assert [c.verb for c in out] == ["click", "press", "done"]
     assert [c.index for c in out] == [0, 1, 2]
+
+
+def test_a_command_glued_to_a_wait_is_split_off():
+    from lumen.commands import parse_all
+
+    got = [p.raw for p in parse_all('wait 8000done "sent it"')]
+    assert got == ["wait 8000", 'done "sent it"']

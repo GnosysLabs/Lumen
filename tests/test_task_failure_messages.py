@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall.brain import RunResult
-from freefall.config import Config
-from freefall.server.session import Session, failure_message
+from lumen.brain import RunResult
+from lumen.config import Config
+from lumen.server.session import Session, failure_message
 
 
 def finish(result=None, raises=None, monkeypatch=None):

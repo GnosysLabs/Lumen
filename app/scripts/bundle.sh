@@ -1,12 +1,12 @@
 #!/bin/sh
-# Build Freefall.app and FixtureApp.app into app/build/.
+# Build Lumen.app and FixtureApp.app into app/build/.
 #
 #   scripts/bundle.sh                  release build, ad-hoc signature
-#   FREEFALL_CONFIG=debug scripts/bundle.sh debug build (faster, smaller disk use)
-#   FREEFALL_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/bundle.sh
+#   LUMEN_CONFIG=debug scripts/bundle.sh debug build (faster, smaller disk use)
+#   LUMEN_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/bundle.sh
 #                                      Developer ID signature with hardened runtime
 #                                      and a secure timestamp (ready to notarize)
-#   FREEFALL_LOCAL_SIGN=1 scripts/bundle.sh
+#   LUMEN_LOCAL_SIGN=1 scripts/bundle.sh
 #                                      stable self-signed identity from
 #                                      local-identity.sh, so macOS keeps the app's
 #                                      privacy permissions across rebuilds (this Mac only)
@@ -16,8 +16,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-CONFIG="${FREEFALL_CONFIG:-release}"
-SIGN_ID="${FREEFALL_SIGN_ID:-}"
+CONFIG="${LUMEN_CONFIG:-release}"
+SIGN_ID="${LUMEN_SIGN_ID:-}"
 # This Mac's own Developer ID, kept out of git in app/.sign-id (one line: the
 # identity name or its SHA-1). A team-signed app keeps its Keychain and privacy
 # approvals across rebuilds; a self-signed one does not keep Keychain approvals.
@@ -39,13 +39,13 @@ set_keychains() {
   done
   security list-keychains -d user -s "$@"
 }
-if [ -z "$SIGN_ID" ] && [ "${FREEFALL_LOCAL_SIGN:-0}" = 1 ]; then
+if [ -z "$SIGN_ID" ] && [ "${LUMEN_LOCAL_SIGN:-0}" = 1 ]; then
   # Read before local-identity.sh: creating its keychain adds it to the list.
   OLD_KCS="$(keychains)"
   trap 'printf "%s\n" "$OLD_KCS" | set_keychains' EXIT
   SIGN_ID="$(scripts/local-identity.sh)"
   TIMESTAMP="--timestamp=none"
-  SIGN_KC="$HOME/Library/Keychains/freefall-signing.keychain-db"
+  SIGN_KC="$HOME/Library/Keychains/lumen-signing.keychain-db"
   # codesign only finds identities on the user's keychain search list, so add
   # the signing keychain while this script runs; the trap puts the list back.
   printf '%s\n%s\n' "$OLD_KCS" "$SIGN_KC" | set_keychains
@@ -55,10 +55,10 @@ sign() {
   if [ -n "$SIGN_KC" ]; then codesign --keychain "$SIGN_KC" "$@"; else codesign "$@"; fi
 }
 
-echo "==> swift build -c $CONFIG (FreefallApp, FixtureApp, freefall-client)"
-swift build -c "$CONFIG" --product FreefallApp
+echo "==> swift build -c $CONFIG (LumenApp, FixtureApp, lumen-client)"
+swift build -c "$CONFIG" --product LumenApp
 swift build -c "$CONFIG" --product FixtureApp
-swift build -c "$CONFIG" --product freefall-client
+swift build -c "$CONFIG" --product lumen-client
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
 make_app() {
@@ -82,19 +82,19 @@ make_app() {
 }
 
 mkdir -p "$OUT"
-make_app "Freefall" FreefallApp Resources/Freefall-Info.plist Resources/Freefall.entitlements Resources/AppIcon.icns
+make_app "Lumen" LumenApp Resources/Lumen-Info.plist Resources/Lumen.entitlements Resources/AppIcon.icns
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.
-cp "$BIN/freefall-client" "$OUT/freefall-client"
+cp "$BIN/lumen-client" "$OUT/lumen-client"
 if [ -n "$SIGN_ID" ]; then
-  sign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$OUT/freefall-client"
+  sign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$OUT/lumen-client"
 else
-  codesign --force --options runtime --sign - "$OUT/freefall-client"
+  codesign --force --options runtime --sign - "$OUT/lumen-client"
 fi
 
-plutil -lint "$OUT/Freefall.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
-echo "==> done: $OUT/Freefall.app $OUT/FixtureApp.app $OUT/freefall-client"
+plutil -lint "$OUT/Lumen.app/Contents/Info.plist" "$OUT/FixtureApp.app/Contents/Info.plist" >/dev/null
+echo "==> done: $OUT/Lumen.app $OUT/FixtureApp.app $OUT/lumen-client"
 if [ -z "$SIGN_ID" ]; then
-  echo "    ad-hoc signed; set FREEFALL_SIGN_ID to sign with a Developer ID (then notarize with xcrun notarytool)"
-  echo "    rebuilding drops macOS permissions; FREEFALL_LOCAL_SIGN=1 (make app-stable) keeps them"
+  echo "    ad-hoc signed; set LUMEN_SIGN_ID to sign with a Developer ID (then notarize with xcrun notarytool)"
+  echo "    rebuilding drops macOS permissions; LUMEN_LOCAL_SIGN=1 (make app-stable) keeps them"
 fi

@@ -13,8 +13,8 @@ import sys
 
 from websockets.asyncio.server import serve
 
-from freefall.config import Config
-from freefall.server import Hub
+from lumen.config import Config
+from lumen.server import Hub
 
 
 async def main(args) -> None:

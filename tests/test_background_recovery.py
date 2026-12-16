@@ -17,10 +17,10 @@ import asyncio
 
 import pytest
 
-from freefall.brain.prompt import BACKGROUND_HINT, system_prompt
-from freefall.providers.fake import FakeProvider
-from freefall.server.dispatch import CLIPBOARD_NOTICE, MAX_RECOVERIES, RECOVERY_HINTS, recoverable
-from freefall.server.session import HISTORY_END, HISTORY_START, HISTORY_TTL_S, history_hint
+from lumen.brain.prompt import BACKGROUND_HINT, system_prompt
+from lumen.providers.fake import FakeProvider
+from lumen.server.dispatch import CLIPBOARD_NOTICE, MAX_RECOVERIES, RECOVERY_HINTS, recoverable
+from lumen.server.session import HISTORY_END, HISTORY_START, HISTORY_TTL_S, history_hint
 from test_server import ack, client, send, until
 
 import base64
@@ -28,7 +28,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from freefall.commands import GUIDE_VERBS, MUTATING, Command, grid_to_frame, parse_line
+from lumen.commands import GUIDE_VERBS, MUTATING, Command, grid_to_frame, parse_line
 
 
 def planner(monkeypatch, turns, seen):
@@ -40,7 +40,7 @@ def planner(monkeypatch, turns, seen):
             for line in turns[min(len(seen), len(turns)) - 1]:
                 yield line + "\n"
 
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Planner())
+    monkeypatch.setattr("lumen.server.session.get_provider", lambda *_: Planner())
 
 
 async def refuse(ws, c, error):
@@ -316,7 +316,7 @@ def test_drive_refocuses_after_no_write_but_never_repeats_uncertain_text(monkeyp
 
 
 def test_missing_app_hint_never_suggests_another_app():
-    from freefall.server.dispatch import RECOVERY_HINTS
+    from lumen.server.dispatch import RECOVERY_HINTS
 
     hint = RECOVERY_HINTS["open_not_found"]
     assert "already open" not in hint and "Never use a different app" in hint
@@ -351,7 +351,7 @@ def test_codex_opens_the_chatgpt_app_that_holds_it(monkeypatch, mode):
 
 
 def test_an_unknown_missing_app_is_not_swapped_for_another():
-    from freefall.brain.loop import host_app
+    from lumen.brain.loop import host_app
 
     assert host_app("Codex") == "ChatGPT" and host_app("codex app") == "ChatGPT"
     assert host_app("Claude") is None and host_app("Notes") is None

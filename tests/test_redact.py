@@ -10,11 +10,11 @@ import json
 import httpx
 import pytest
 
-from freefall.config import Config
-from freefall.providers import _http, get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.redact import MARK, redact
-from freefall.types import Frame
+from lumen.config import Config
+from lumen.providers import _http, get_provider
+from lumen.providers.base import Message, ProviderError
+from lumen.redact import MARK, redact
+from lumen.types import Frame
 
 OR_KEY = "sk-or-v1-" + "0a" * 16  # synthetic keys, built at runtime
 ODD_KEY = "zz9plural-z-alpha-synthetic-777"  # no known shape: only caught as a configured value

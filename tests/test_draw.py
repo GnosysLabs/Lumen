@@ -14,9 +14,9 @@ import pytest
 from websockets.asyncio.client import unix_connect
 from websockets.asyncio.server import unix_serve
 
-from freefall import draw
-from freefall.brain.prompt import DRAW_SECTION, DRAW_VISIBLE_NOTE, GUIDE_PROMPT, GUIDE_PROMPT_V1, system_prompt
-from freefall.commands import (
+from lumen import draw
+from lumen.brain.prompt import DRAW_SECTION, DRAW_VISIBLE_NOTE, GUIDE_PROMPT, GUIDE_PROMPT_V1, system_prompt
+from lumen.commands import (
     ELEMENT_REF_VERBS,
     GUIDE_VERBS,
     MUTATING,
@@ -26,9 +26,9 @@ from freefall.commands import (
     Rejected,
     parse_line,
 )
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.server import Hub
+from lumen.config import Config
+from lumen.providers.fake import FakeProvider
+from lumen.server import Hub
 
 from test_elements import FIELD, RESULT, SEARCH, SEND, W, H, payload, table
 from test_server import frame, send, until
@@ -255,7 +255,7 @@ def test_kept_slots_free_when_dismissed_or_refused():
 def test_repeated_draw_feedback_is_dropped():
     from types import SimpleNamespace
 
-    from freefall.brain.loop import Brain
+    from lumen.brain.loop import Brain
 
     b = SimpleNamespace(feedback=[], draw_budget=draw.DrawBudget())
     for _ in range(8):  # a window dragged: the client settles, but a repeat must not stack
@@ -269,7 +269,7 @@ def test_repeated_draw_feedback_is_dropped():
     Brain.draw_event(b, "dismissed", ["k"], "user")
     assert not b.draw_budget.kept
 
-    from freefall.server.session import Session
+    from lumen.server.session import Session
 
     s = SimpleNamespace(planning=None, draw_notes=[])
     for _ in range(5):  # between tasks: the next task's hints hold it once
@@ -328,7 +328,7 @@ def test_guide_answers_in_writing_and_draws(monkeypatch):
             "pen 10 40 30 0 speed=fast\n",
         ]
     )
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("lumen.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client() as (ws, s):
@@ -354,7 +354,7 @@ def test_guide_answers_in_writing_and_draws(monkeypatch):
 
 def test_a_client_without_draw_gets_only_v1_lines(monkeypatch):
     planner = FakeProvider(script=['box 4 10 80 16 "Here"\ncircle 40 18 12\nsay "done"\n'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("lumen.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client(capabilities=("ax.query",), target=None) as (ws, s):
@@ -370,7 +370,7 @@ def test_a_client_without_draw_gets_only_v1_lines(monkeypatch):
 
 def test_a_refused_drawing_does_not_stop_the_run(monkeypatch):
     planner = FakeProvider(script=['box 4 10 80 16 "Password"\nbox 4 40 20 20\nsay "ok"\n'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("lumen.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client(target=None) as (ws, s):
@@ -386,7 +386,7 @@ def test_a_refused_drawing_does_not_stop_the_run(monkeypatch):
 
 def test_over_the_limit_lines_never_reach_the_client(monkeypatch):
     planner = FakeProvider(script=["".join(f"box 1 1 5 5 @k{i} keep\n" for i in range(10)) + 'say "ok"\n'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("lumen.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client(target=None) as (ws, s):
@@ -404,7 +404,7 @@ async def draw_event(ws, **data):
 
 def test_draw_events_become_feedback(monkeypatch):
     planner = FakeProvider(script=["box 4 10 80 16 @a keep\ninspect 0 0 10 10\n", 'say "ok"\n'])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("lumen.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client(target=None) as (ws, s):

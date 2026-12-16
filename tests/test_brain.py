@@ -1,15 +1,15 @@
 import asyncio
 
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.brain import Brain, BrainConfig, timing_table
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.decide.fake import FakeDecider
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.types import DisplayGeometry, Frame
+from lumen.act.executor import Executor
+from lumen.act.quartz import DryRunBackend
+from lumen.brain import Brain, BrainConfig, timing_table
+from lumen.capture.ring import FrameRing
+from lumen.clock import SessionClock
+from lumen.decide.fake import FakeDecider
+from lumen.providers.fake import FakeProvider
+from lumen.safety.gate import SafetyGate
+from lumen.safety.killswitch import KillSwitch
+from lumen.types import DisplayGeometry, Frame
 
 DISPLAY = DisplayGeometry(1, 0, 0, 1512, 982, 2.0)
 
@@ -252,7 +252,7 @@ def test_step_done_timeout_does_not_report_success_or_repeat_an_action():
 
 
 def test_missing_step_done_probability_is_unverified():
-    from freefall.decide.base import Answer
+    from lumen.decide.base import Answer
 
     class NoProbability(FakeDecider):
         async def decide(self, questions, **kwargs):
@@ -426,7 +426,7 @@ def test_scrolling_that_changes_nothing_is_stuck():
 
 
 def test_local_checker_never_confirms_an_action_from_its_planning_frame():
-    from freefall.decide.local import LocalDecider
+    from lumen.decide.local import LocalDecider
 
     brain, provider, backend, _ = make(
         ['click 12 25\ndone "opened"\n', 'done "opened"\n'],
@@ -439,7 +439,7 @@ def test_local_checker_never_confirms_an_action_from_its_planning_frame():
 
 
 def test_local_checker_rejects_an_explicitly_unverified_summary():
-    from freefall.decide.local import LocalDecider
+    from lumen.decide.local import LocalDecider
 
     brain, *_ = make('done "I couldn’t confirm the results."\n', decider=LocalDecider(), dry_run=False)
     assert asyncio.run(brain.run("Find a recipe")).status == "unverified"
@@ -448,7 +448,7 @@ def test_local_checker_rejects_an_explicitly_unverified_summary():
 def test_the_planner_remembers_its_earlier_turns():
     """Reported: each turn started blank, so the model forgot why it opened an
     app and wandered until the turn limit. Skydive keeps one conversation."""
-    from freefall.brain.loop import SETTLED_NOTE
+    from lumen.brain.loop import SETTLED_NOTE
 
     script = ["press cmd+l\n", 'type "codex"\n', 'done "ok"\n']
     brain, provider, _, decider = make(script, max_turns=3)
@@ -470,8 +470,26 @@ def test_the_planner_remembers_its_earlier_turns():
 
 
 def test_history_drops_old_element_tables():
-    from freefall.brain.loop import history_context
+    from lumen.brain.loop import history_context
 
     ctx = 'Task: x\nElements of Notes (accessibility):\n#1 button "A" @1,1\n#2 field "B" @2,2\nHeld modifiers: none'
     out = history_context(ctx)
     assert "#1 button" not in out and "Held modifiers: none" in out and "Elements: (listed in that turn)" in out
+
+
+def test_back_and_forth_between_two_targets_warns_then_stops():
+    """Reported: clicked between two Safari tabs for 12 turns. Each click
+    changed the screen, so only an A, B, A, B check catches it."""
+    from lumen.brain.loop import Brain
+
+    b = Brain.__new__(Brain)
+    b.table, b.feedback, b._recent_turns = None, [], []
+    b._prev_actions, b._repeat_streak, b._repeat_blocked = [], 0, 0
+    b.ring = type("R", (), {"changes": 0})()
+    stuck = []
+    for i in range(6):
+        b._turn_actions = ["click #37"] if i % 2 == 0 else ["click #33"]
+        b.ring.changes += 1  # every turn changes the screen
+        stuck.append(b._after_repeat(b.ring.changes - 1))
+    assert stuck == [False, False, False, False, False, True]
+    assert len([f for f in b.feedback if "back and forth" in f]) == 1

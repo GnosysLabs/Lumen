@@ -154,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// `FixtureApp --render out.png [--dark]`: draw the window's content offscreen
 /// (never shown, nothing on screen read) after a search for "invoice", and
 /// write the controls' frames (points, top-left) to out.json. Used by
-/// `freefall-client draw-shots` to put drawings over the fixture in screenshots.
+/// `lumen-client draw-shots` to put drawings over the fixture in screenshots.
 func renderFixture(to path: String, dark: Bool) -> Int32 {
     _ = NSApplication.shared
     let model = FixtureModel()

@@ -3,14 +3,14 @@ import sys
 
 from PIL import Image
 
-from freefall.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
-from freefall.capture.ring import FrameRing
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.tasks import TaskStore
-from freefall.types import Frame
+from lumen.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
+from lumen.capture.ring import FrameRing
+from lumen.commands import parse_line
+from lumen.decide.fake import FakeDecider
+from lumen.safety.gate import SafetyGate
+from lumen.safety.killswitch import KillSwitch
+from lumen.tasks import TaskStore
+from lumen.types import Frame
 
 
 def run(coro):
@@ -151,8 +151,8 @@ def test_task_store(tmp_path):
 
 
 def test_run_logs_are_owner_only(tmp_path):
-    from freefall.clock import SessionClock
-    from freefall.telemetry import Telemetry, read_run
+    from lumen.clock import SessionClock
+    from lumen.telemetry import Telemetry, read_run
 
     t = Telemetry(tmp_path / "runs", SessionClock())
     t.event("x", text="typed secret")

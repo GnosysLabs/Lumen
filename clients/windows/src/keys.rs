@@ -2,7 +2,7 @@
 //! records. Pure: no Win32 calls, so it is tested on any OS.
 //!
 //! Ported from the Windows port in the aievolutionpl/Voice-control-agent fork
-//! of Lumen, file `src/freefall/act/windows.py`, MIT licensed
+//! of Lumen, file `src/lumen/act/windows.py`, MIT licensed
 //! (<https://github.com/aievolutionpl/Voice-control-agent/blob/main/LICENSE>):
 //! the virtual-key table, extended keys,
 //! the 65536-unit absolute pointer mapping, Unicode typing as UTF-16 units and
@@ -12,8 +12,8 @@
 //! foreground window. Lumen uses it only in drive mode. Background mode
 //! acts through UI Automation patterns on the bound target instead.
 
-use freefall_client_core::lines::Button;
-use freefall_client_core::plan::{Held, PlannedEvent};
+use lumen_client_core::lines::Button;
+use lumen_client_core::plan::{Held, PlannedEvent};
 
 pub const KEYEVENTF_EXTENDEDKEY: u32 = 0x0001;
 pub const KEYEVENTF_KEYUP: u32 = 0x0002;
@@ -159,7 +159,7 @@ fn buttons(b: Button) -> (u32, u32) {
 
 /// `dwExtraInfo` of every INPUT record the agent sends: the low-level hooks
 /// see it and the arbiter ignores the agent's own input.
-pub const EXTRA_INFO: usize = freefall_client_core::safety::EVENT_TAG as usize;
+pub const EXTRA_INFO: usize = lumen_client_core::safety::EVENT_TAG as usize;
 
 /// Drive mode never starts while the user holds Shift, Ctrl, Alt or Win:
 /// plain agent input would combine with it into another shortcut.
@@ -574,7 +574,7 @@ mod tests {
             modifier_guard(&|vk| vk == 0x41, &[]).is_ok(),
             "a letter is not a modifier"
         );
-        assert_eq!(EXTRA_INFO as i64, freefall_client_core::safety::EVENT_TAG);
+        assert_eq!(EXTRA_INFO as i64, lumen_client_core::safety::EVENT_TAG);
     }
 
     #[test]
