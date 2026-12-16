@@ -186,19 +186,82 @@ public final class MicStreamer {
 
 /// Segments MicStreamer's 40 ms mono PCM chunks locally. Never forwards a
 /// continuous stream or splits a long recording into unintended commands.
+///
+/// Speech is told from the room by loudness against the room's own level,
+/// learned all the time from the quietest moments of the last 3 seconds. So a
+/// fan, air conditioning or music that starts or gets louder becomes the new
+/// background within about 3 seconds instead of counting as speech forever,
+/// and gaps between words still read as the room while someone talks.
 public struct HandsFreeDetector {
     public enum Result { case waiting, phrase(Data), tooLong }
+
+    /// 40 ms chunks: 3 s of levels for the room, 0.8 s of quiet ends a phrase.
+    static let roomWindow = 75
+    static let endQuiet = 20
+    static let maxBytes = 48_000 * 30   // 30 s of 24 kHz 16-bit mono
+    /// 0.4 s to hear the room before anything can count as speech.
+    static let warmUp = 10
+
+    private var levels: [Double] = []
     private var lead: [Data] = []
     private var audio = Data()
     private var loud = 0
     private var quiet = 0
-    private var noise = 0.001
+    private var peak = 0.0
+    /// The room's level (RMS, 0...1): the 10th percentile of the last 3 s.
+    public private(set) var noise = 0.0
     public var hearingSpeech: Bool { !audio.isEmpty }
 
     public init() {}
 
+    /// Drop any phrase in progress but keep what was learned about the room
+    /// (while a task runs or Lumen speaks).
+    public mutating func reset() {
+        lead.removeAll()
+        audio = Data()
+        loud = 0
+        quiet = 0
+        peak = 0
+    }
+
     public mutating func feed(_ chunk: Data) -> Result {
-        let rms = chunk.withUnsafeBytes { bytes -> Double in
+        let rms = Self.rms(chunk)
+        learnRoom(rms)
+        if !hearingSpeech {
+            guard levels.count >= Self.warmUp else { return .waiting }
+            let voiced = rms > max(0.004, noise * 3)
+            lead.append(chunk)
+            if lead.count > 10 { lead.removeFirst() }
+            loud = voiced ? loud + 1 : max(0, loud - 1)
+            guard loud >= 3 else { return .waiting }
+            for part in lead { audio.append(part) }
+            lead.removeAll()
+            peak = rms
+            return .waiting
+        }
+        // Inside a phrase, the room and anything far below the speaker's own
+        // level count as a pause.
+        peak = max(rms, peak * 0.995)
+        let voiced = rms > max(0.004, noise * 2, peak * 0.12)
+        audio.append(chunk)
+        if voiced { loud += 1 }
+        quiet = voiced ? 0 : quiet + 1
+        guard quiet >= Self.endQuiet || audio.count >= Self.maxBytes else { return .waiting }
+        let ended = quiet >= Self.endQuiet, phrase = audio, wasLoud = loud
+        reset()
+        guard ended else { return .tooLong }
+        return wasLoud >= 5 ? .phrase(phrase) : .waiting
+    }
+
+    private mutating func learnRoom(_ rms: Double) {
+        levels.append(rms)
+        if levels.count > Self.roomWindow { levels.removeFirst() }
+        let sorted = levels.sorted()
+        noise = sorted[(sorted.count - 1) / 10]
+    }
+
+    static func rms(_ chunk: Data) -> Double {
+        chunk.withUnsafeBytes { bytes -> Double in
             let samples = bytes.bindMemory(to: Int16.self)
             var power = 0.0
             for sample in samples {
@@ -207,23 +270,5 @@ public struct HandsFreeDetector {
             }
             return sqrt(power / Double(max(1, samples.count)))
         }
-        let voiced = rms > max(0.004, noise * (hearingSpeech ? 2 : 3))
-        if !hearingSpeech {
-            if !voiced { noise = 0.95 * noise + 0.05 * rms }
-            lead.append(chunk)
-            if lead.count > 10 { lead.removeFirst() }
-            loud = voiced ? loud + 1 : max(0, loud - 1)
-            guard loud >= 3 else { return .waiting }
-            for part in lead { audio.append(part) }
-            lead.removeAll()
-            return .waiting
-        }
-        audio.append(chunk)
-        if voiced { loud += 1 }
-        quiet = voiced ? 0 : quiet + 1
-        guard quiet >= 20 || audio.count >= 48_000 * 30 else { return .waiting }
-        defer { audio = Data(); loud = 0; quiet = 0 }
-        guard quiet >= 20 else { return .tooLong }
-        return loud >= 5 ? .phrase(audio) : .waiting
     }
 }

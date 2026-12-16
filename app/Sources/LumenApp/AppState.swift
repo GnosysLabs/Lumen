@@ -1114,7 +1114,7 @@ final class AppState: ObservableObject {
         if transcribing || current != nil || session.speaker?.isSpeaking == true || testVoice?.isSpeaking == true {
             resumeAfter = now + 0.35
             if hearingSpeech { hearingSpeech = false }
-            detector = HandsFreeDetector()
+            detector.reset()
             return
         }
         guard now >= resumeAfter else { return }
@@ -1129,9 +1129,10 @@ final class AppState: ObservableObject {
         switch result {
         case .waiting: break
         case .tooLong:
-            cancelRecording()
-            requestError = "Hands-free paused after 30 seconds of continuous audio. Try a quieter microphone."
-            overlay.model.showError("Continuous audio. Mic turned off.")
+            // 30 s that never paused: not a command. Drop it and keep
+            // listening (the detector has learned the room by now); nothing
+            // was sent anywhere.
+            hearingSpeech = false
         case .phrase(let audio):
             transcribing = true
             let point = Displays.pointer
