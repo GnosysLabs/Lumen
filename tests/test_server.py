@@ -197,7 +197,10 @@ def test_drive_consent_omitted_from_planner_hints():
     asyncio.run(run())
 
 
-def test_stale_replans(monkeypatch):
+@pytest.mark.parametrize(("confidence", "outcome"), [(0.9, "done"), (0.5, "stopped")])
+def test_stale_replans(monkeypatch, confidence, outcome):
+    # Replanning should drop the stale batch. The new plan must still pass verification.
+    monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", json.dumps({"step_done": confidence}))
     planner = FakeProvider(script=["click 2 3\npress space\n", 'done "new"'])
     monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
 
@@ -210,7 +213,9 @@ def test_stale_replans(monkeypatch):
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["seq"] == 18 and c["line"] == 'done "new"'
             await ack(ws, c)
-            await until(ws, "task.updated", state="done")
+            if outcome == "stopped":
+                await until(ws, "error", code="unverified")
+            await until(ws, "task.updated", state=outcome)
 
     asyncio.run(run())
 

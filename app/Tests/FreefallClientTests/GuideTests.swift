@@ -213,6 +213,7 @@ final class FakeSink: PCMSink {
         let s = ClientSession(config: SessionConfig())
         let fake = FakeSpeech()
         s.speaker = fake
+        s.startLive(provider: "fake:x")
         s.handle(Envelope(type: EventType.liveState, ts: 0, data: ["on": true, "provider": "fake:x"]))
         s.handle(sayEnvelope("live talks itself"))
         #expect(fake.spoken.isEmpty)

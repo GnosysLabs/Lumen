@@ -160,7 +160,12 @@ final class AppState: ObservableObject {
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
-    @Published var letModelSeeFreefall: Bool { didSet { defaults.set(letModelSeeFreefall, forKey: "seeFreefall") } }
+    @Published var letModelSeeFreefall: Bool {
+        didSet {
+            defaults.set(letModelSeeFreefall, forKey: "seeFreefall")
+            captureChanged(oldValue != letModelSeeFreefall)
+        }
+    }
     /// Drawings (Settings > General): the model may draw on screen, sees its
     /// own drawings in the frames (on by default, so it can check them), and
     /// the companion glides at this speed.
@@ -358,7 +363,7 @@ final class AppState: ObservableObject {
     /// no input tap, no Drop flight and no voice, so its dry run asks for no
     /// permission, records nothing, draws nothing on screen and stays silent.
     var quietSessions = false
-    var pendingText: [PendingText] = []
+    @Published var pendingText: [PendingText] = []
     var forcedMode: InputMode?
     var session: ClientSession?
     let mic = MicStreamer()
@@ -507,13 +512,19 @@ final class AppState: ObservableObject {
     var sharedApp: String? { privateApp.isEmpty ? nil : privateApp }
 
     var menuBarActivity: MenuBarActivity {
-        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || live)
+        MenuBarActivity(label: status == .connected ? label : .idle, microphoneOpen: listening || (live && mic.running))
+    }
+
+    var canStop: Bool {
+        menuBarActivity.isActive || current != nil || live || wantsLive || recordingEnded ||
+            transcribing || !pendingText.isEmpty || scheduledInsert != nil || insertPending
     }
 
     /// The streaming indicator line, while connected.
     var sendingText: String {
         Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal || (localDictation && !live))
+                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal || (localDictation && !live),
+                             microphoneOpen: menuBarActivity.microphoneOpen)
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Lumen.
@@ -589,6 +600,7 @@ final class AppState: ObservableObject {
     private var connectionAttempt = UUID()
 
     private func finishSession() {
+        cancelInsert()
         cancelRecording()
         endLive(notify: false)
         if let i = TaskBook.activeIndex(session: brainSession, in: tasks) {
@@ -728,6 +740,11 @@ final class AppState: ObservableObject {
             cfg.speechKey = { nil }
         }
         let s = ClientSession(config: cfg, overlay: overlay)
+        bindSession(s)
+        s.start()
+    }
+
+    func bindSession(_ s: ClientSession) {
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
@@ -773,7 +790,6 @@ final class AppState: ObservableObject {
                 return
             }
             guard self.live else { s.stopLive(); return }
-            self.liveDetail = "Listening with " + self.liveName
             self.startLiveMicrophone()
         }
         s.events.liveTranscript = { [weak self, weak s] transcript in
@@ -788,9 +804,12 @@ final class AppState: ObservableObject {
             self?.demoSaid = text
             self?.showAnswer(text)
         }
-        s.events.label = { [weak self] l in
-            guard let self else { return }
+        s.events.label = { [weak self, weak s] l in
+            guard let self, let s, self.session === s else { return }
             self.label = BuddyState(label: l.label)
+            if self.label == .listening && !self.menuBarActivity.microphoneOpen {
+                self.overlay.model.set(state: .idle)
+            }
             if self.handsFree && self.label == .paused { self.cancelRecording() }
         }
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
@@ -800,8 +819,7 @@ final class AppState: ObservableObject {
         }
         s.events.stopped = { [weak self, weak s] in
             guard let self, let s, self.session === s else { return }
-            self.cancelRecording()
-            self.endLive(notify: false)
+            self.cancelRequests()
         }
         s.events.error = { [weak self, weak s] e in
             guard let self, let s, self.session === s else { return }
@@ -813,7 +831,6 @@ final class AppState: ObservableObject {
         s.events.log = { NSLog("Lumen: %@", $0) }
         status = .connecting
         session = s
-        s.start()
     }
 
     /// `replay`: History's "Replay in Dry-run". The title may have been written
@@ -893,10 +910,17 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        if let session { session.userStop() } else { cancelRequests() }
+    }
+
+    // Shared by Stop and double Escape. The escape NACK also stops Live on the brain.
+    private func cancelRequests() {
+        wantsLive = false
+        cancelInsert()
         cancelRecording()
-        endLive(notify: true)
-        pendingText.removeAll()  // a request still waiting for the brain is dropped too
-        session?.userStop()
+        endLive(notify: false)
+        pendingText.removeAll()
+        label = .paused
     }
 
     // MARK: - Live
@@ -904,8 +928,8 @@ final class AppState: ObservableObject {
     /// Live on: the mic streams continuously to the live model, which watches
     /// the screen and acts through the same safety gate and modes.
     func setLive(_ on: Bool) {
-        if on == live { return }
         if !on { wantsLive = false; endLive(notify: true); return }
+        if live { return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
         liveError = nil
@@ -949,6 +973,7 @@ final class AppState: ObservableObject {
         mic.deviceID = chosenMicrophone
         do {
             try mic.start()
+            liveDetail = "Listening with " + liveName
             if effectiveMode == .drive || effectiveMode == .background { hideCommandBox() }
         } catch {
             endLive(notify: true)
@@ -970,7 +995,7 @@ final class AppState: ObservableObject {
     // Bind callbacks to one recording so a late chunk never joins the next one.
     private var recording = UUID()
     private var recordingBuffer: [Data] = []
-    private var recordingEnded = false
+    @Published private var recordingEnded = false
     private var sentAudio = false
     private var releasePointer: CGPoint?
 
@@ -1159,15 +1184,25 @@ final class AppState: ObservableObject {
             return
         }
         hideCommandBox()
+        let token = UUID()
+        scheduledInsert = token
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.session === session else { return }
+            guard let self, self.scheduledInsert == token else { return }
+            self.scheduledInsert = nil
+            guard self.session === session else { return }
             self.insertPending = session.insertAnswer(answer)
             self.answerNote = self.insertPending ? "Inserting" : "Nothing to insert"
         }
     }
 
     /// An Insert waits for its `type` command or for the brain's error.
-    var insertPending = false
+    @Published private var scheduledInsert: UUID?
+    @Published var insertPending = false
+
+    private func cancelInsert() {
+        scheduledInsert = nil
+        insertFinished(ok: false, dryRun: false)
+    }
 
     func insertFinished(ok: Bool, dryRun: Bool) {
         guard insertPending else { return }

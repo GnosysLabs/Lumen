@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
-            .combineLatest(state.$label, state.$listening)
+            .combineLatest(state.$label, state.$listening, state.$liveDetail)
             .sink { [weak self] _ in
                 // Published emits before the properties are set.
                 DispatchQueue.main.async { self?.refreshIndicator() }
@@ -258,9 +258,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if state.status == .connected {
             item.length = NSStatusItem.variableLength
             b.imagePosition = .imageLeading
-            b.title = state.handsFree ? " Mic on • " + state.menuBarTitle : " " + state.menuBarTitle
-            b.toolTip = "\(state.sendingText). Hold \(state.companion.talk.display) to talk."
-            b.setAccessibilityLabel("Lumen\(word). \(state.sendingText)")
+            let mic = activity.microphoneOpen ? "Mic on" : state.live ? "Starting voice" : ""
+            b.title = (mic.isEmpty ? " " : " \(mic) • ") + state.menuBarTitle
+            let detail = mic.isEmpty ? "" : "\(mic). "
+            b.toolTip = detail + state.sendingText + (state.canStop ? ". Right-click to stop." : ". Hold \(state.companion.talk.display) to talk.")
+            b.setAccessibilityLabel("Lumen\(word). \(detail)\(state.sendingText)")
+        } else if activity.microphoneOpen {
+            item.length = NSStatusItem.variableLength
+            b.imagePosition = .imageLeading
+            b.title = " Mic on"
+            b.toolTip = "Recording while connecting. Right-click to stop."
+            b.setAccessibilityLabel("Lumen, microphone on while connecting")
         } else {
             item.length = NSStatusItem.squareLength
             b.title = ""
@@ -284,6 +292,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func statusMenu() -> NSMenu {
         let m = NSMenu()
         m.autoenablesItems = false
+        if state.canStop || state.status == .connected {
+            let stop = NSMenuItem(title: "Stop tasks and microphone", action: #selector(stopActivity), keyEquivalent: "")
+            stop.target = self
+            m.addItem(stop)
+            m.addItem(.separator())
+        }
         if state.handsFree {
             let off = NSMenuItem(title: "Turn off hands-free", action: #selector(stopHandsFree), keyEquivalent: "")
             off.target = self
@@ -310,6 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return m
     }
 
+    @objc func stopActivity() { state.stop() }
     @objc func stopHandsFree() { state.setHandsFree(false) }
 
     @objc func openSettingsWindow() { show("settings") }

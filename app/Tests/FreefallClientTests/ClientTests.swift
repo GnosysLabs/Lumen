@@ -9,6 +9,19 @@ import Testing
 
 /// Everything here is offline: no screen capture, no microphone, no posted events.
 @Suite struct ClientTests {
+    @MainActor @Test func privateModeWithoutAnAppWithholdsMetadata() throws {
+        var config = SessionConfig()
+        config.captureMode = .app
+        let session = ClientSession(config: config)
+        var sent: [Envelope] = []
+        session.connection.sentTap = { sent.append($0) }
+        session.publishState()
+        #expect(sent.isEmpty)
+        session.handle(Envelope(type: EventType.axQuery, ts: 0, data: ["query_id": "q", "app": "Finder"]))
+        let reply = try #require(sent.first).payload(AXResult.self)
+        #expect(reply.query_id == "q" && reply.app == nil && reply.elements.isEmpty && reply.windows == nil)
+    }
+
     @Test func driveTypesEachCharacterWithItsLayoutCodeAndPreservesUnicode() throws {
         let text = "Example 42 🥑"
         let events = try #require(Executor.typingEvents(text) { $0 == "E" ? KeyStroke(code: 14) : nil })

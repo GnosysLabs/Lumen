@@ -92,7 +92,12 @@ struct PopoverView: View {
                !state.keyIsSaved(key), ProcessInfo.processInfo.environment[key]?.isEmpty != false {
                 return ("\(state.provider) needs an API key", P.hold)
             }
-            let s = state.menuBarActivity.displayLabel
+            let activity = state.menuBarActivity
+            let s = activity.displayLabel
+            if state.live && !activity.microphoneOpen { return ("Starting voice", P.hold) }
+            if s == .working || s == .thinking || s == .waiting {
+                return (s.word + (activity.microphoneOpen ? " · Mic on" : ""), s.dot)
+            }
             if state.live { return (state.liveDetail ?? "Live", P.landed) }
             if state.handsFree { return ("Hands-free on", P.landed) }
             return s == .idle && !state.listening ? ("Mic off", OB.ink2) : (s.word, s.dot)
@@ -156,6 +161,21 @@ struct PopoverView: View {
                 }
             }
             Spacer()
+            if state.canStop {
+                Button(action: state.stop) {
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 2).fill(P.cutaway).frame(width: 9, height: 9)
+                        Text("Stop").font(T.headline).foregroundStyle(P.ink)
+                    }
+                    .padding(.horizontal, 12).frame(height: 31)
+                    .background(P.surfaceSunken, in: Capsule(style: .circular))
+                    .overlay(Capsule(style: .circular).strokeBorder(P.cutaway.opacity(0.45), lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain).fixedSize()
+                .accessibilityLabel("Stop tasks and microphone")
+                .help("Stop tasks and microphone. Screen capture stays connected.")
+            }
             Button { settings(.general) } label: {
                 Image(systemName: "gearshape").font(.system(size: 15, weight: .medium)).foregroundStyle(OB.ink)
                     .frame(width: 31, height: 31).background(OB.surface.opacity(0.85), in: Circle())
@@ -349,17 +369,6 @@ struct PopoverView: View {
                         Text(t.title).font(T.headline).foregroundStyle(P.ink).lineLimit(1)
                         Spacer()
                         Text(elapsed(t.duration)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
-                        Button { state.stop() } label: {
-                            HStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 1.5).fill(P.cutaway).frame(width: 7, height: 7)
-                                Text("Stop").font(T.label).foregroundStyle(P.ink)
-                            }
-                            .padding(.horizontal, 7).frame(height: 22)
-                            .background(Capsule().fill(P.surface))
-                            .overlay(Capsule().stroke(P.hairlineStrong, lineWidth: 0.5))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Stop task")
                     }
                     .padding(.bottom, 8)
                     ZStack(alignment: .topLeading) {

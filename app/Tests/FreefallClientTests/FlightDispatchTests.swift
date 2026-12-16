@@ -144,3 +144,74 @@ import Testing
         }
     }
 }
+
+extension FlightDispatchTests {
+    private func frame(x: Double = 0) -> CapturedFrame {
+        var display = Self.display
+        display.x = x
+        return CapturedFrame(jpeg: Data(), seq: 1, ts: 0, width: 1512, height: 982, display: display)
+    }
+
+    @MainActor @Test func missingMovedAndReusedFramesCannotDriveClicks() {
+        let (s, overlay) = session()
+        let original = s.recordFrame(frame())
+        let moved = s.recordFrame(frame(x: 40))
+        let returned = s.recordFrame(frame())
+        s.invalidateGeometry()  // target app exited and relaunched at the same position
+        let fresh = s.recordFrame(frame())
+        #expect([original.seq, moved.seq, returned.seq, fresh.seq] == [1, 2, 3, 4])
+        var errors: [String?] = []
+        s.events.commandDone = { _, out in errors.append(out.error) }
+        for seq: UInt32 in [1, 2, 3, 99] {
+            s.queue = [WireCommand(cmdID: "old-\(seq)", line: "click 900 500", frameSeq: seq, mode: "dry-run")]
+            s.pump()
+        }
+        #expect(errors == Array(repeating: "stale_target", count: 4))
+        #expect(recorded(s).isEmpty && overlay.model.flight == nil)
+    }
+
+    @MainActor @Test func queuedClickRechecksGeometryBeforePosting() async {
+        let (s, _) = session()
+        let base = s.recordFrame(frame())
+        _ = s.recordFrame(frame())  // same geometry, still usable
+        var result: ExecOutcome?
+        s.events.commandDone = { _, out in result = out }
+        let gate = DispatchSemaphore(value: 0)
+        s.work.async { gate.wait() }
+        s.queue = [WireCommand(cmdID: "click", line: "click 900 500", frameSeq: base.seq, mode: "dry-run")]
+        s.pump()
+        #expect(s.busy)
+        _ = s.recordFrame(frame(x: -100))
+        gate.signal()
+        await waitUntil { result != nil }
+        #expect(result?.error == "stale_target" && recorded(s).isEmpty)
+    }
+
+    @MainActor @Test func stoppedLiveDropsLateMediaAndApprovals() {
+        let (s, overlay) = session()
+        let ready = Envelope(type: EventType.liveState, ts: 0, data: ["on": true])
+        let words = Envelope(type: EventType.liveTranscript, ts: 0, data: ["role": "user", "text": "sample"])
+        var transcripts = 0
+        s.events.liveTranscript = { _ in transcripts += 1 }
+        s.startLive()
+        s.handle(ready)
+        s.handle(words)
+        #expect(overlay.model.bubble?.text == "sample")
+        s.stopLive()
+        s.handle(ready)
+        s.handle(words)
+        #expect(s.live == nil && overlay.model.bubble == nil && transcripts == 1)
+        s.startLive()
+        s.handle(ready)
+        s.handle(words)
+        #expect(transcripts == 2)
+        overlay.model.requestConfirm(id: "pending", summary: "Proceed?", countdown: 10)
+        s.userInput(.killAll)
+        s.handle(words)
+        s.handle(Envelope(type: EventType.confirmRequest, ts: 0, data: [
+            "confirm_id": "late", "summary": "Proceed?", "countdown_s": 10
+        ]))
+        #expect(overlay.model.bubble == nil && overlay.model.confirm == nil)
+        #expect(s.live == nil && transcripts == 2)
+    }
+}
